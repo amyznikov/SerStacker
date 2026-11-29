@@ -32,6 +32,9 @@ public:
   /** @brief total number of HDUs in fits file */
   int num_hdus() const;
 
+  /** @brief bits per pixels, don't miss with internal cfitsio _bitpix */
+  int bpp() const;
+
   /** @brief current bitpix of loaded data */
   int bitpix() const;
 
@@ -84,6 +87,7 @@ protected:
   enum COLORID _colorid = COLORID_UNKNOWN;
   double _bzero = 0;
   double _bscale = 1;
+  int _bpp = 0;
   int _bitpix = 0;
   int _num_hdus = 0;
   int _status = 0;

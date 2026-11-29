@@ -1421,6 +1421,16 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
           drizzle->set_bayer_pattern(_raw_bayer_colorid);
         }
 
+        if( true ) {
+          double minv = 0, maxv = 0;
+
+          cv::minMaxLoc(_raw_bayer_image, &minv, &maxv);
+          CF_DEBUG("drizzle->add: _raw_bayer_image.depth=%d minv=%g maxv=%g", _raw_bayer_image.depth(), minv, maxv);
+
+          minv = 0, maxv = 0;
+          cv::minMaxLoc(current_weights, &minv, &maxv);
+          CF_DEBUG("drizzle->add: current_weights.depth=%d minv=%g maxv=%g", current_weights.depth(), minv, maxv);
+        }
         drizzle->set_remap(current_remap);
         drizzle->add(_raw_bayer_image, current_weights);
       }

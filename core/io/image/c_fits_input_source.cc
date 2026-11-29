@@ -7,6 +7,7 @@
 
 #include "c_fits_input_source.h"
 #include <core/readdir.h>
+#include <core/debug.h>
 
 
 #if HAVE_CFITSIO
@@ -79,8 +80,10 @@ bool c_fits_input_source::read(cv::OutputArray output_image,
     *output_colorid = _fits.colorid();
   }
 
+  // CF_DEBUG("_fits.bpp()=%d", _fits.bpp());
+
   if ( output_bpc ) {
-    *output_bpc = _fits.bitpix();
+    *output_bpc = _fits.bpp();
   }
 
   ++_curpos;

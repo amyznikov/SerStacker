@@ -163,6 +163,15 @@ bool c_image_stacking_pipeline_base::read_input_frame(const c_input_sequence::sp
 
   const enum COLORID colorid = input_sequence->colorid();
 
+
+  if ( true ) {
+    double minv, maxv;
+    cv::minMaxLoc(output_image, &minv, &maxv);
+    CF_DEBUG("input_sequence->bpp()=%d output_image.depth=%d minv=%g maxv=%g",
+        input_sequence->bpp(), output_image.depth(), minv, maxv);
+  }
+
+
   //CF_DEBUG("darkbayer: %dx%d depth=%d", _darkbayer.cols, _darkbayer.rows, _darkbayer.depth());
 
   if( !is_external_master_frame ) {
@@ -243,6 +252,14 @@ bool c_image_stacking_pipeline_base::read_input_frame(const c_input_sequence::sp
   }
 
   if ( is_bayer_pattern(colorid) ) {
+
+//    if ( true ) {
+//      double minv, maxv;
+//      cv::minMaxLoc(output_image, &minv, &maxv);
+//      CF_DEBUG("bpp=%d output_image.depth=%d minv=%g maxv=%g",
+//          input_sequence->bpp(), output_image.depth(), minv, maxv);
+//    }
+
     if ( save_raw_bayer ) {
       _raw_bayer_colorid = colorid;
       if( output_image.depth() == CV_32F ) {
@@ -253,6 +270,14 @@ bool c_image_stacking_pipeline_base::read_input_frame(const c_input_sequence::sp
             1. / ((1 << input_sequence->bpp())));
       }
     }
+
+
+//    if ( true ) {
+//      double minv, maxv;
+//      cv::minMaxLoc(_raw_bayer_image, &minv, &maxv);
+//      CF_DEBUG("bpp=%d _raw_bayer_image.depth=%d minv=%g maxv=%g",
+//          input_sequence->bpp(), _raw_bayer_image.depth(), minv, maxv);
+//    }
 
     if( !debayer(output_image, output_image, colorid, input_options.debayer_method) ) {
       CF_ERROR("debayer() fails");

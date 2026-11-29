@@ -40,6 +40,8 @@ bool c_image_input_source::read(c_data_frame::sptr & output_frame)
     return false;
   }
 
+  CF_DEBUG("c_image_input_source::read: f->bpc=%d", f->_bpc);
+
   // FIXME: This is temporary hack until all mask receivers will fixed to support analog masks
 //  if ( !f->_input_mask.empty() && f->_input_mask.depth() != CV_8U ) {
 //    cv::compare(f->_input_mask, cv::Scalar::all(0), f->_input_mask, cv::CMP_NE);

@@ -540,9 +540,13 @@ bool c_input_sequence::read_current_source(cv::OutputArray output_frame, cv::Out
     return false;
   }
 
+  CF_DEBUG("BEFORE read: _last_bpp=%d", _last_bpp);
+
   if ( !source->read(output_frame, output_mask, &_last_colorid, &_last_bpp) ) {
     return false;
   }
+
+  CF_DEBUG("_last_bpp=%d", _last_bpp);
 
   if ( (_has_last_color_matrix = source->has_color_matrix()) ) {
     _last_color_matrix = source->color_matrix();

@@ -165,6 +165,12 @@ int c_fits_file::num_hdus() const
   return _num_hdus;
 }
 
+/** @brief bits per pixels, don't miss with internal cfitsio _bitpix */
+int c_fits_file::bpp() const
+{
+  return _bpp;
+}
+
 /** @brief current bitpix of loaded data */
 int c_fits_file::bitpix() const
 {
@@ -333,6 +339,7 @@ bool c_fits_reader::open(const std::string & filename)
   _header.clear();
   _naxes.clear();
   _num_hdus = 0;
+  _bpp = 0;
   _bitpix = 0;
   _bzero = 0;
   _bscale = 1.0;
@@ -404,6 +411,10 @@ bool c_fits_reader::open(const std::string & filename)
     CF_ERROR("'%s': fits_get_img_type() fails: %s", filename.c_str(), fits_errmsg(_status));
     goto end;
   }
+
+  // FIXME: ugly hack with bpp
+  //CF_DEBUG("fits_get_img_type: _bitpix=%d", _bitpix);
+  _bpp = _bitpix;
 
   if( fits_read_key(fp, TDOUBLE, "BZERO", &_bzero, nullptr, &(_status = 0)) ) {
     if( _status == KEY_NO_EXIST ) {

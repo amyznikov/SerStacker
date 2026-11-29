@@ -195,6 +195,8 @@ protected:
   bool initialize_pipeline() override;
   void cleanup_pipeline() override;
   bool run_pipeline() override;
+  bool process_input_sequence(const c_input_sequence::sptr & input_sequence, int startpos, int endpos);
+
   bool get_display_image(cv::OutputArray frame, cv::OutputArray mask) override;
   const c_enum_member * get_preview_displays() const override;
 
@@ -215,8 +217,6 @@ protected:
   bool setup_stack_registration(const c_frame_registration::sptr & frame_registration,
       cv::Mat & reference_frame, cv::Mat & reference_mask);
 
-  bool process_input_sequence(const c_input_sequence::sptr & input_sequence,
-      int startpos, int endpos);
 
   static bool write_image(const std::string & output_file_name,
       const c_image_stacking_output_options & output_options,

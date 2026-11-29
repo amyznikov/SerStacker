@@ -235,7 +235,7 @@ public:
 
         /* Check for increment in parameters  */
         dp = cv::norm(deltap, cv::NORM_INF);
-        if ( !isfinite(dp) ) {
+        if ( !std::isfinite(dp) ) {
           _converged = false;
           _stop_reason = STOP_REASON_BAD_DP;
           CF_ERROR("BAD dp=%g at iteration %d", dp, iteration);

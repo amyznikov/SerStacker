@@ -25,6 +25,13 @@ const c_enum_member* members_of<cv::ColorConversionCodes>()
   static const c_enum_member members[] = {
       { COLOR_COLORCVT_MAX, "NONE", "" },
 
+      { COLOR_BGR2RGB, "COLOR_BGR2RGB", "" },
+      { COLOR_RGB2BGR, "COLOR_RGB2BGR", "" },
+      { COLOR_BGR2GRAY, "COLOR_BGR2GRAY", "" },
+      { COLOR_RGB2GRAY, "COLOR_RGB2GRAY", "" },
+      { COLOR_GRAY2BGR, "COLOR_GRAY2BGR", "" },
+      { COLOR_GRAY2RGB, "COLOR_GRAY2RGB", "" },
+
       { COLOR_BGR2BGRA, "COLOR_BGR2BGRA", "" },
       { COLOR_RGB2RGBA, "COLOR_RGB2RGBA", "" },
 
@@ -37,16 +44,9 @@ const c_enum_member* members_of<cv::ColorConversionCodes>()
       { COLOR_RGBA2BGR, "COLOR_RGBA2BGR", "" },
       { COLOR_BGRA2RGB, "COLOR_BGRA2RGB", "" },
 
-      { COLOR_BGR2RGB, "COLOR_BGR2RGB", "" },
-      { COLOR_RGB2BGR, "COLOR_RGB2BGR", "" },
-
       { COLOR_BGRA2RGBA, "COLOR_BGRA2RGBA", "" },
       { COLOR_RGBA2BGRA, "COLOR_RGBA2BGRA", "" },
 
-      { COLOR_BGR2GRAY, "COLOR_BGR2GRAY", "" },
-      { COLOR_RGB2GRAY, "COLOR_RGB2GRAY", "" },
-      { COLOR_GRAY2BGR, "COLOR_GRAY2BGR", "" },
-      { COLOR_GRAY2RGB, "COLOR_GRAY2RGB", "" },
       { COLOR_GRAY2BGRA, "COLOR_GRAY2BGRA", "" },
       { COLOR_GRAY2RGBA, "COLOR_GRAY2RGBA", "" },
       { COLOR_BGRA2GRAY, "COLOR_BGRA2GRAY", "" },
@@ -352,7 +352,8 @@ bool c_cvtcolor_routine::serialize(c_config_setting settings, bool save)
 bool c_cvtcolor_routine::process(cv::InputOutputArray image, cv::InputOutputArray mask)
 {
   if ( _conversion != cv::COLOR_COLORCVT_MAX ) {
-    cv::cvtColor(image.getMat(), image, _conversion);
+    CF_DEBUG("_conversion=%d image.cn=%d", _conversion, image.channels());
+    cv::cvtColor(image, image, _conversion);
   }
   return true;
 }

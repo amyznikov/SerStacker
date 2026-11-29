@@ -69,7 +69,7 @@ static void generate_xtabs(const cv::Size & srcSize, const cv::Size & dstSize, s
 
 template<class _Tp, class _Tpw>
 static ALWAYS_INLINE
-void accumualate_cfa_pixel(float px, float py,
+void accumulate_cfa_pixel(float px, float py,
     const int cfa_cols, const int cfa_rows,
     const float half_drop, const float half_acc_x, const float half_acc_y,
     const uint8_t * __restrict cfa_base, const size_t cfa_stride,
@@ -239,7 +239,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image,
       if ( !rmap_base ) { // no remap
         for ( int x = 0; x < acc_cols; ++x ) {
           const float rmap_x = x * step_x + offset_x;
-          accumualate_cfa_pixel<_Tp, _Tpw>(rmap_x, rmap_y, cfa_cols, cfa_rows,
+          accumulate_cfa_pixel<_Tp, _Tpw>(rmap_x, rmap_y, cfa_cols, cfa_rows,
               half_drop, half_acc_x, half_acc_y,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,
@@ -275,7 +275,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image,
           const cv::Vec2f v2 = rmp2[x0] * t.wx0 + rmp2[x1] * t.wx1 + rmp2[x2] * t.wx2;
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
-          accumualate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], cfa_cols, cfa_rows,
+          accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], cfa_cols, cfa_rows,
               half_drop, half_acc_x, half_acc_y,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,
@@ -295,7 +295,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image,
           const cv::Vec2f v2 = *(p2 + 0) * t.wx0 + *(p2 + 1) * t.wx1 + *(p2 + 2) * t.wx2;
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
-          accumualate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], cfa_cols, cfa_rows,
+          accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], cfa_cols, cfa_rows,
               half_drop, half_acc_x, half_acc_y,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,
@@ -315,7 +315,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image,
           const cv::Vec2f v2 = rmp2[x0] * t.wx0 + rmp2[x1] * t.wx1 + rmp2[x2] * t.wx2;
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
-          accumualate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], cfa_cols, cfa_rows,
+          accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], cfa_cols, cfa_rows,
               half_drop, half_acc_x, half_acc_y,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,

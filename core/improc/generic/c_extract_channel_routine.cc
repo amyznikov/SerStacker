@@ -27,7 +27,7 @@ bool c_extract_channel_routine::serialize(c_config_setting settings, bool save)
 
 bool c_extract_channel_routine::process(cv::InputOutputArray image, cv::InputOutputArray mask)
 {
-  return extract_channel(image.getMat(), image, mask.getMat(), mask,
+  return extract_channel(image, image, mask, mask,
       _output_channel,
       _output_depth,
       _autoscale);

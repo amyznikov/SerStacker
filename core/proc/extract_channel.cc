@@ -655,7 +655,10 @@ bool extract_channel(cv::InputArray _src, cv::OutputArray _dst, cv::InputArray _
 
       cv::cvtColor(s, dst, colorSpace);
       if ( coi >= 0 ) {
-        cv::extractChannel(dst, dst, coi);
+        // OpenCV 5 issue: can not work in-place with coi
+        cv::Mat tmp;
+        cv::extractChannel(dst, tmp, coi);
+        dst = std::move(tmp);
       }
 
       convertScaleDepth(dst, dst, ddepth, autoscale, lumaScale);

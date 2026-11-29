@@ -311,8 +311,6 @@ public:
     _accumulator.release();
     _counter.release();
     _rmap.release();
-    _scaled_rmap.release();
-    _scaled_weights.release();
     _accumulated_frames = 0;
   }
 
@@ -345,8 +343,6 @@ protected:
   cv::Mat3f _accumulator;
   cv::Mat3f _counter;
   cv::Mat2f _rmap;
-  cv::Mat2f _scaled_rmap;
-  cv::Mat _scaled_weights;
   COLORID _colorid = COLORID_UNKNOWN;
   DRIZZLE_SCALE _scale = DRIZZLE_SCALE_10x;
 };

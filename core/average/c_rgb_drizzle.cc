@@ -334,7 +334,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
 
   parallel_for(0, acc_rows, [=](const auto & range) {
 
-    const float half_drop = 0.5f * std::max(1e-2f, std::min(step_x, step_y));
+    const float half_drop = 0.5f * std::min(step_x, step_y);
     const float half_acc_x = 0.5f * step_x;
     const float half_acc_y = 0.5f * step_y;
     const float offset_x = 0.5f * step_x - 0.5f;

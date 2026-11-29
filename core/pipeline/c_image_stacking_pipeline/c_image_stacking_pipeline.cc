@@ -576,42 +576,34 @@ bool c_image_stacking_pipeline::run_image_stacking()
       if ( true ) {
         // lock_guard lock(mutex());
 
-        CF_DEBUG("X");
-
         if( !_frame_accumulation->compute(avg, msk) ) {
           CF_ERROR("ERROR: frame_accumulation->compute() fails");
         }
         else {
-          CF_DEBUG("X");
           if( _output_options.save_acc ) {
             if( (acc = _frame_accumulation->get_accumulator()).empty() ) {
               CF_ERROR("frame_accumulation->get_accumulator() returned empty acc image");
             }
           }
-          CF_DEBUG("X");
           if( _output_options.save_accw || _output_options.save_substacks ) {
             if( (accw = _frame_accumulation->get_counter()).empty() ) {
               CF_ERROR("frame_accumulation->get_acc_counters() returned empty accw image");
             }
           }
         }
-          CF_DEBUG("X");
       }
 
-      CF_DEBUG("X");
       if ( avg.empty() ) {
         CF_ERROR("NOT SAVING Empty final avg after _frame_accumulation->compute()");
       }
       else {
 
-      CF_DEBUG("X");
         if (  _output_options.save_substacks && _substack_writer.is_open() ) {
           if ( !flush_substack_frame(avg, accw) ) {
             CF_ERROR("ERROR: flush_substack_frame() fails");
           }
         }
 
-      CF_DEBUG("X");
         output_file_name = generate_output_file_name();
         CF_DEBUG("Saving '%s'", output_file_name.c_str());
         if ( !write_image(_output_file_name = output_file_name, _output_options, avg, msk) ) {
@@ -635,7 +627,6 @@ bool c_image_stacking_pipeline::run_image_stacking()
           }
         }
 
-      CF_DEBUG("X");
         if ( _image_processing_options.accumulated_image_processor ) {
           if ( !_image_processing_options.accumulated_image_processor->process(avg, msk) ) {
             CF_ERROR("post-processor '%s' fails", _image_processing_options.accumulated_image_processor->cname());
@@ -657,7 +648,6 @@ bool c_image_stacking_pipeline::run_image_stacking()
       }
     }
 
-      CF_DEBUG("X");
     //////////////////
   }
 

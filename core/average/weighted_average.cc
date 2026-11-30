@@ -7,8 +7,8 @@
 #include "weighted_average.h"
 #include <core/proc/pixtype.h>
 #include <core/proc/run-loop.h>
-#include <core/proc/reduce_channels.h>
-#include <core/ssprintf.h>
+//#include <core/proc/reduce_channels.h>
+//#include <core/ssprintf.h>
 #include <core/debug.h>
 
 #ifndef ALWAYS_INLINE
@@ -20,8 +20,6 @@
 #  define ALWAYS_INLINE inline
 #endif
 #endif // ALWAYS_INLINE
-
-
 
 
 template<class _Tp, class _Tpw, bool _PerChannelWeights>

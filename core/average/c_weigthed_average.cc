@@ -5,23 +5,12 @@
  *      Author: amyznikov
  */
 #include "c_frame_accumulation.h"
-#include <core/proc/weighted_average.h>
+#include "weighted_average.h"
 #include <core/proc/pixtype.h>
 #include <core/proc/run-loop.h>
 #include <core/proc/reduce_channels.h>
 #include <core/ssprintf.h>
 #include <core/debug.h>
-
-#ifndef ALWAYS_INLINE
-#if defined(_MSC_VER)
-#  define ALWAYS_INLINE __forceinline
-#elif defined(__GNUC__) || defined(__clang__)
-#  define ALWAYS_INLINE inline __attribute__((always_inline))
-#else
-#  define ALWAYS_INLINE inline
-#endif
-#endif // ALWAYS_INLINE
-
 
 c_weigthed_average::c_weigthed_average()
 {

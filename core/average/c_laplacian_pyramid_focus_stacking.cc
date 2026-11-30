@@ -5,7 +5,7 @@
  *      Author: amyznikov
  */
 #include "c_frame_accumulation.h"
-#include <core/proc/weighted_average.h>
+#include "weighted_average.h"
 #include <core/proc/pixtype.h>
 #include <core/proc/run-loop.h>
 #include <core/proc/reduce_channels.h>

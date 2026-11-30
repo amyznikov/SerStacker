@@ -259,7 +259,7 @@ public:
   {
     _colorid = colorid;
     if ( _accumulated_frames > 0 ) {
-      generate_bayer_lookup_mask();
+      generate_cfa_lut();
     }
   }
 
@@ -323,7 +323,7 @@ public:
   bool compute(cv::OutputArray avg, cv::OutputArray mask = cv::noArray(), double dscale = 1.0, int ddepth = -1) const final;
 
 protected:
-  void generate_bayer_lookup_mask();
+  void generate_cfa_lut();
 
   template<typename Fn>
   inline auto synchronized(Fn && fn) const
@@ -338,7 +338,7 @@ protected:
   }
 
 protected:
-  int _cfa_lookup[2][2] = {{0}};
+  int _cfa_lut[2][2] = {{0}};
   mutable std::mutex _mtx;
   cv::Mat3f _accumulator;
   cv::Mat3f _counter;
@@ -439,5 +439,6 @@ protected:
   DRIZZLE_SCALE _scale = DRIZZLE_SCALE_10x;
 };
 
+/////////////////////////////////////////////////////////////////////
 
 #endif /* __c_frame_stacking_h__ */

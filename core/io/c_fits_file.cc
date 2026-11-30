@@ -644,28 +644,32 @@ bool c_fits_reader::open(const std::string & filename)
     if ( _status == KEY_NO_EXIST ) {
       _status = 0;
     }
-
-    fits_read_key(fp, TSTRING, "COLORTYP", colortyp, nullptr, &(_status = 0));
-    if ( _status == KEY_NO_EXIST ) {
-      _status = 0;
-    }
-
-    if ( *bayerpat ) {
-      _colorid = fits2colorid(bayerpat);
-    }
-    else if ( *colortyp ) {
-      _colorid = fits2colorid(colortyp);
-    }
   }
 
-  if ( _colorid == COLORID_UNKNOWN ) {
-    switch ( channels() ) {
-      case 1:
+  fits_read_key(fp, TSTRING, "COLORTYP", colortyp, nullptr, &(_status = 0));
+  if ( _status == KEY_NO_EXIST ) {
+    _status = 0;
+  }
+
+  if ( *bayerpat ) {
+    _colorid = fits2colorid(bayerpat);
+  }
+  else if ( *colortyp ) {
+    _colorid = fits2colorid(colortyp);
+  }
+
+  // consistency check for _colorid and channels()
+  if ( true ) {
+    const int cn = channels();
+    if ( cn == 1 ) {
+      if ( _colorid == COLORID_UNKNOWN || _colorid == COLORID_RGB || _colorid == COLORID_BGR || _colorid == COLORID_BGRA ) {
         _colorid = COLORID_MONO;
-        break;
-      case 3:
+      }
+    }
+    else if ( cn == 3 ) {
+      if ( _colorid != COLORID_RGB && _colorid != COLORID_BGR ) {
         _colorid = COLORID_BGR;
-        break;
+      }
     }
   }
 
@@ -797,6 +801,10 @@ bool c_fits_writer::write(const std::string & filename, cv::InputArray image, en
     return false;
   }
 
+  const cv::Mat src = image.getMat();
+  const int cn = src.channels();
+  const bool is_bayer = (cn == 1) && is_bayer_pattern(colorid);
+
   if ( !weights.empty() ) {
     if ( weights.channels() != 1 && weights.channels() != image.channels() ) {
       CF_ERROR("c_fits_writer: Not supported weights.channels()=%d (expected 1 or %d)",
@@ -820,7 +828,6 @@ bool c_fits_writer::write(const std::string & filename, cv::InputArray image, en
     return false;
   }
 
-  const cv::Mat src = image.getMat();
 
   // BITPIX based on image.depth()
   int bitpix = BYTE_IMG, datatype = TBYTE;
@@ -830,7 +837,6 @@ bool c_fits_writer::write(const std::string & filename, cv::InputArray image, en
     return false;
   }
 
-  const int cn = src.channels();
   const int naxis = (cn > 1) ? 3 : 2;
   long naxes_img[3] = { src.cols, src.rows, cn };
 
@@ -840,11 +846,14 @@ bool c_fits_writer::write(const std::string & filename, cv::InputArray image, en
     return false;
   }
 
-  const char * bayer_str = colorid2fits(colorid);
-  if( bayer_str != nullptr ) {
-    fits_write_key(fp, TSTRING, "BAYERPAT", (void*) bayer_str, "Bayer color pattern", &_status);
+  if ( is_bayer ) {
+    const char * bayer_str = colorid2fits(colorid);
+    if ( bayer_str != nullptr ) {
+      fits_write_key(fp, TSTRING, "BAYERPAT", (void*) bayer_str, "Bayer color pattern", &_status);
+    }
   }
-  if ( _bpp > 0 ) {
+
+  if ( _bpp ) {
     fits_write_key(fp, TINT, "BITDEPTH", &_bpp, "Effective bits per pixel", &_status);
   }
 

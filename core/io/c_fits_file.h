@@ -86,7 +86,6 @@ protected:
   std::vector<long> _naxes;
   enum COLORID _colorid = COLORID_UNKNOWN;
   double _bzero = 0;
-  double _bscale = 1;
   int _bpp = 0;
   int _bitpix = 0;
   int _num_hdus = 0;
@@ -135,7 +134,8 @@ public:
   c_fits_writer() = default;
 
   /** @brief Clear the current prepared header */
-  void clear_header() {
+  void clear_header()
+  {
     _header.clear();
   }
 
@@ -145,8 +145,13 @@ public:
     _header.push_back({key, value, comment});
   }
 
-   bool write(const std::string & filename, cv::InputArray image, enum COLORID colorid,
-       cv::InputArray weights = cv::noArray());
+  void set_bpp(int bpp)
+  {
+     _bpp = bpp;
+  }
+
+  bool write(const std::string & filename, cv::InputArray image, enum COLORID colorid,
+      cv::InputArray weights = cv::noArray());
 };
 
 #endif // HAVE_CFITSIO

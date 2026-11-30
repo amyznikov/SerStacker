@@ -24,11 +24,28 @@
 #  include <string.h>
 #endif
 
+static constexpr size_t FITS_STREAMING_THRESHOLD_BYTES = 16 * 1024 * 1024;
+
 static const char * fits_errmsg(int status)
 {
   static thread_local char errmsg[128];
   fits_get_errstatus(status, errmsg);
   return errmsg;
+}
+
+static int bitpix2bpp(int bitpix)
+{
+  switch ( bitpix ) {
+    case BYTE_IMG:
+    case SBYTE_IMG:  return 8;
+    case SHORT_IMG:
+    case USHORT_IMG: return 16;
+    case LONG_IMG:
+    case ULONG_IMG:  return 32;
+    case FLOAT_IMG:  return -32;
+    case DOUBLE_IMG: return -64;
+    default:         return 0;
+  }
 }
 
 static int bitpix2ddepth(int bitpix)
@@ -98,13 +115,6 @@ static bool cvdepth2fits(int depth, int * bitpix, int * datatype)
   return true;
 }
 
-static inline int cvdepth2bitpix(int depth)
-{
-  int bitpix = -1, datatype = -1;
-  cvdepth2fits(depth, &bitpix, &datatype);
-  return bitpix;
-}
-
 static inline int cvdepth2datatype(int depth)
 {
   int bitpix = -1, datatype = -1;
@@ -112,16 +122,188 @@ static inline int cvdepth2datatype(int depth)
   return datatype;
 }
 
-//static enum COLORID flip_bayer_vertical(enum COLORID colorid)
-//{
-//  switch (colorid) {
-//    case COLORID_BAYER_RGGB: return COLORID_BAYER_GBRG;
-//    case COLORID_BAYER_GBRG: return COLORID_BAYER_RGGB;
-//    case COLORID_BAYER_GRBG: return COLORID_BAYER_BGGR;
-//    case COLORID_BAYER_BGGR: return COLORID_BAYER_GRBG;
-//    default: return colorid;
-//  }
-//}
+static bool read_fits_plane(fitsfile * fp, int datatype, int plane_idx, cv::Mat & dst, int & status)
+{
+  const int w = dst.cols;
+  const int h = dst.rows;
+  long fpixel[3] = { 1, 1, plane_idx };
+  int anynul = 0;
+
+  if ( dst.isContinuous() ) {
+    const long nelements = static_cast<long>(w) * h;
+    return fits_read_pix(fp, datatype, fpixel, nelements, nullptr, dst.data, &anynul, &status) == 0;
+  }
+
+  for ( int y = 0; y < h; ++y ) {
+    *(fpixel + 0) = 1;
+    *(fpixel + 1) = y + 1;
+    if ( fits_read_pix(fp, datatype, fpixel, w, nullptr, dst.ptr(y), &anynul, &status) ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool write_fits_plane(fitsfile * fp, int datatype, int plane_idx, const cv::Mat & src, int & status)
+{
+  const int w = src.cols;
+  const int h = src.rows;
+  long fpixel[3] = { 1, 1, plane_idx };
+
+  if ( src.isContinuous() ) {
+    const long nelements = static_cast<long>(w) * h;
+    return fits_write_pix(fp, datatype, fpixel, nelements, const_cast<uint8_t*>(src.data), &status) == 0;
+  }
+
+  for ( int y = 0; y < h; ++y ) {
+    *(fpixel + 0) = 1;
+    *(fpixel + 1) = y + 1;
+    if ( fits_write_pix(fp, datatype, fpixel, w, const_cast<uint8_t*>(src.ptr(y)), &status) ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+template <typename T>
+static void scatter_row_to_interleaved(const T * src_row, T * dst_row, int width, int channels, int target_ch)
+{
+  for ( int x = 0; x < width; ++x ) {
+    dst_row[x * channels + target_ch] = src_row[x];
+  }
+}
+
+static bool read_fits_plane_interleaved(fitsfile * fp, int datatype, int plane_idx, cv::Mat & dst, int target_ch, int & status)
+{
+  const int w = dst.cols;
+  const int h = dst.rows;
+  const int cn = dst.channels();
+  const size_t elem_size = dst.elemSize1();
+  long fpixel[3] = { 1, 1, plane_idx };
+  int anynul = 0;
+
+  // Buffer for one row
+  std::vector<uint8_t> row_buf(w * elem_size);
+
+  for ( int y = 0; y < h; ++y ) {
+    fpixel[0] = 1;
+    fpixel[1] = y + 1;
+
+    if ( fits_read_pix(fp, datatype, fpixel, w, nullptr, row_buf.data(), &anynul, &status) ) {
+      return false;
+    }
+
+    uint8_t * dst_ptr = dst.ptr(y);
+    switch ( dst.depth() ) {
+      case CV_8U:  scatter_row_to_interleaved(reinterpret_cast<const uint8_t*>(row_buf.data()),  reinterpret_cast<uint8_t*>(dst_ptr),  w, cn, target_ch); break;
+      case CV_8S:  scatter_row_to_interleaved(reinterpret_cast<const int8_t*>(row_buf.data()),   reinterpret_cast<int8_t*>(dst_ptr),   w, cn, target_ch); break;
+      case CV_16U: scatter_row_to_interleaved(reinterpret_cast<const uint16_t*>(row_buf.data()), reinterpret_cast<uint16_t*>(dst_ptr), w, cn, target_ch); break;
+      case CV_16S: scatter_row_to_interleaved(reinterpret_cast<const int16_t*>(row_buf.data()),  reinterpret_cast<int16_t*>(dst_ptr),  w, cn, target_ch); break;
+      case CV_32S: scatter_row_to_interleaved(reinterpret_cast<const int32_t*>(row_buf.data()),  reinterpret_cast<int32_t*>(dst_ptr),  w, cn, target_ch); break;
+      case CV_32F: scatter_row_to_interleaved(reinterpret_cast<const float*>(row_buf.data()),    reinterpret_cast<float*>(dst_ptr),    w, cn, target_ch); break;
+      case CV_64F: scatter_row_to_interleaved(reinterpret_cast<const double*>(row_buf.data()),   reinterpret_cast<double*>(dst_ptr),   w, cn, target_ch); break;
+      default: return false;
+    }
+  }
+
+  return true;
+}
+
+template <typename T>
+static void gather_row_from_interleaved(const T * src_row, T * dst_row, int width, int channels, int src_ch)
+{
+  for ( int x = 0; x < width; ++x ) {
+    *(dst_row + x) = *(src_row + x * channels + src_ch);
+  }
+}
+
+static bool write_fits_plane_interleaved(fitsfile * fp, int datatype, int plane_idx, const cv::Mat & src, int src_ch, int & status)
+{
+  const int w = src.cols, h = src.rows, cn = src.channels();
+  long fpixel[] = { 1, 1, plane_idx };
+  std::vector<uint8_t> row_buf(w * src.elemSize1());
+
+  for ( int y = 0; y < h; ++y ) {
+    *(fpixel + 0) = 1;
+    *(fpixel + 1) = y + 1;
+    const uint8_t * src_ptr = src.ptr(y);
+    switch ( src.depth() ) {
+      case CV_8U:  gather_row_from_interleaved(reinterpret_cast<const uint8_t*>(src_ptr),  reinterpret_cast<uint8_t*>(row_buf.data()),  w, cn, src_ch); break;
+      case CV_8S:  gather_row_from_interleaved(reinterpret_cast<const int8_t*>(src_ptr),   reinterpret_cast<int8_t*>(row_buf.data()),   w, cn, src_ch); break;
+      case CV_16U: gather_row_from_interleaved(reinterpret_cast<const uint16_t*>(src_ptr), reinterpret_cast<uint16_t*>(row_buf.data()), w, cn, src_ch); break;
+      case CV_16S: gather_row_from_interleaved(reinterpret_cast<const int16_t*>(src_ptr),  reinterpret_cast<int16_t*>(row_buf.data()),  w, cn, src_ch); break;
+      case CV_32S: gather_row_from_interleaved(reinterpret_cast<const int32_t*>(src_ptr),  reinterpret_cast<int32_t*>(row_buf.data()),  w, cn, src_ch); break;
+      case CV_32F: gather_row_from_interleaved(reinterpret_cast<const float*>(src_ptr),    reinterpret_cast<float*>(row_buf.data()),    w, cn, src_ch); break;
+      case CV_64F: gather_row_from_interleaved(reinterpret_cast<const double*>(src_ptr),   reinterpret_cast<double*>(row_buf.data()),   w, cn, src_ch); break;
+      default: return false;
+    }
+    if ( fits_write_pix(fp, datatype, fpixel, w, row_buf.data(), &status) ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool read_fits_mat(fitsfile * fp, int datatype, cv::Mat & dst, enum COLORID colorid, int & status)
+{
+  const int cn = dst.channels();
+
+  if ( cn == 1 ) {
+    return read_fits_plane(fp, datatype, 1, dst, status);
+  }
+
+  if ( (dst.total() * dst.elemSize()) >= FITS_STREAMING_THRESHOLD_BYTES ) {
+    for ( int i = 0; i < cn; ++i ) {
+      const int target_idx = (cn == 3 && colorid == COLORID_BGR) ? (2 - i) : i;
+      if ( !read_fits_plane_interleaved(fp, datatype, i + 1, dst, target_idx, status) ) {
+        return false;
+      }
+    }
+  }
+  else {
+    std::vector<cv::Mat> planes(cn);
+    for ( int i = 0; i < cn; ++i ) {
+      planes[i].create(dst.size(), CV_MAKETYPE(dst.depth(), 1));
+      const int target_idx = (cn == 3 && colorid == COLORID_BGR) ? (2 - i) : i;
+      if ( !read_fits_plane(fp, datatype, i + 1, planes[target_idx], status) ) {
+        return false;
+      }
+    }
+    cv::merge(planes, dst);
+  }
+
+  return true;
+}
+
+static bool write_fits_mat(fitsfile * fp, int datatype, const cv::Mat & src, enum COLORID colorid, int & status)
+{
+  const int cn = src.channels();
+
+  if ( cn == 1 ) {
+    return write_fits_plane(fp, datatype, 1, src, status);
+  }
+
+  if ( (src.total() * src.elemSize()) >= FITS_STREAMING_THRESHOLD_BYTES ) {
+    for ( int i = 0; i < cn; ++i ) {
+      const int src_idx = (cn == 3 && colorid == COLORID_BGR) ? (2 - i) : i;
+      if ( !write_fits_plane_interleaved(fp, datatype, i + 1, src, src_idx, status) ) {
+        return false;
+      }
+    }
+  }
+  else {
+    std::vector<cv::Mat> planes;
+    cv::split(src, planes);
+    for ( int i = 0; i < cn; ++i ) {
+      const int src_idx = (cn == 3 && colorid == COLORID_BGR) ? (2 - i) : i;
+      if ( !write_fits_plane(fp, datatype, i + 1, planes[src_idx], status) ) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -331,6 +513,7 @@ bool c_fits_reader::open(const std::string & filename)
 {
   int numkeys = 0;
   int naxis = 0;
+  int bitdepth = 0;
   char bayerpat[FLEN_VALUE] = "";
   char colortyp[FLEN_VALUE] = "";
 
@@ -341,17 +524,12 @@ bool c_fits_reader::open(const std::string & filename)
   _num_hdus = 0;
   _bpp = 0;
   _bitpix = 0;
-  _bzero = 0;
-  _bscale = 1.0;
+  _bzero = 0.0;
   _colorid = COLORID_UNKNOWN;
   _row_order = ROWORDER_BOTTOM_UP;
 
-
-  /*
-   * Open fits file
-   */
   fits_open_diskfile(&fp, filename.c_str(), READONLY, &(_status = 0));
-  if( !fp || _status ) {
+  if ( !fp || _status ) {
     CF_ERROR("'%s': fits_open_file() fails: %s", filename.c_str(), fits_errmsg(_status));
     return false;
   }
@@ -359,20 +537,20 @@ bool c_fits_reader::open(const std::string & filename)
   /*
    * Read FITS header row by row
    */
-  if( fits_get_hdrspace(fp, &numkeys, NULL, &(_status = 0)) ) {
+  if ( fits_get_hdrspace(fp, &numkeys, nullptr, &(_status = 0)) ) {
     CF_ERROR("'%s': fits_get_hdrspace() fails: %s", filename.c_str(), fits_errmsg(_status));
     goto end;
   }
 
   _header.reserve(numkeys);
 
-  for( int keynum = 1; keynum <= numkeys; ++keynum ) {
+  for ( int keynum = 1; keynum <= numkeys; ++keynum ) {
     FKEY c;
     char keyname[256] = "";
     char value[256] = "";
     char comment[256] = "";
 
-    if( fits_read_keyn(fp, keynum, keyname, value, comment, &(_status = 0)) ) {
+    if ( fits_read_keyn(fp, keynum, keyname, value, comment, &(_status = 0)) ) {
       CF_ERROR("'%s': fits_read_keyn(keynum=%d) fails: %s", filename.c_str(), keynum, fits_errmsg(_status));
       goto end;
     }
@@ -382,122 +560,106 @@ bool c_fits_reader::open(const std::string & filename)
     c.comment = comment;
     _header.emplace_back(c);
 
-
-    if( strcasecmp(keyname, "ROWORDER") == 0 ) {
-      if( strcasestr(value, "TOP-DOWN") != nullptr ) {
+    if ( strcasecmp(keyname, "ROWORDER") == 0 ) {
+      if ( strcasestr(value, "TOP-DOWN") != nullptr ) {
         _row_order = ROWORDER_TOP_DOWN;
       }
-      else if( strcasestr(value, "BOTTOM-UP") != nullptr ) {
+      else if ( strcasestr(value, "BOTTOM-UP") != nullptr ) {
         _row_order = ROWORDER_BOTTOM_UP;
       }
       else {
-        CF_WARNING("Unrecognozed 'ROWORDER' value: '%s'. Using BOTTOM-UP by default", value);
+        CF_WARNING("Unrecognized 'ROWORDER' value: '%s'. Using BOTTOM-UP by default", value);
       }
     }
   }
 
-  /*
-   * Save num HDUs
-   */
-  if( fits_get_num_hdus(fp, &_num_hdus, &(_status = 0)) ) {
+  if ( fits_get_num_hdus(fp, &_num_hdus, &(_status = 0)) ) {
     CF_ERROR("'%s': fits_get_num_hdus() fails: %s", filename.c_str(), fits_errmsg(_status));
     goto end;
   }
 
   /*
-   * Try to load image format from primary HDU
+   * Determine storage format (_bitpix) and effective sensor bit depth (_bpp)
    */
-  if( fits_get_img_type(fp, &_bitpix, &(_status = 0)) ) {
+  if ( fits_get_img_type(fp, &_bitpix, &(_status = 0)) ) {
     CF_ERROR("'%s': fits_get_img_type() fails: %s", filename.c_str(), fits_errmsg(_status));
     goto end;
   }
 
-  // FIXME: ugly hack with bpp
-  //CF_DEBUG("fits_get_img_type: _bitpix=%d", _bitpix);
-  _bpp = _bitpix;
-
-  if( fits_read_key(fp, TDOUBLE, "BZERO", &_bzero, nullptr, &(_status = 0)) ) {
-    if( _status == KEY_NO_EXIST ) {
+  if ( fits_read_key(fp, TDOUBLE, "BZERO", &_bzero, nullptr, &(_status = 0)) ) {
+    if ( _status == KEY_NO_EXIST ) {
       _status = 0;
       _bzero = 0.0;
-      if( _bitpix == SHORT_IMG ) {
-        _bitpix = USHORT_IMG;
-      }
     }
     else {
       CF_ERROR("'%s': fits_read_key(BZERO) fails: %s", filename.c_str(), fits_errmsg(_status));
       goto end;
     }
   }
-  else if( _bitpix == SHORT_IMG && _bzero != 0 ) {
+  else if ( _bitpix == SHORT_IMG && _bzero == 32768.0 ) {
     _bitpix = USHORT_IMG;
   }
-  else if( _bitpix == LONG_IMG && _bzero != 0.0 ) {
+  else if ( _bitpix == LONG_IMG && _bzero == 2147483648.0 ) {
     _bitpix = ULONG_IMG;
   }
 
-  if( fits_read_key(fp, TDOUBLE, "BSCALE", &_bscale, nullptr, &(_status = 0)) ) {
-    if( _status == KEY_NO_EXIST ) {
-      _status = 0;
-      _bscale = 1.0;
-    }
-    else {
-      CF_ERROR("'%s': fits_read_key(BSCALE) fails: %s", filename.c_str(), fits_errmsg(_status));
-      goto end;
-    }
+  // Try to read explicit sensor/ADC bit depth (e.g. 10, 12, 14 for 16-bit container)
+  fits_read_key(fp, TINT, "BITDEPTH", &bitdepth, nullptr, &(_status = 0));
+  if ( _status == KEY_NO_EXIST ) {
+    _status = 0;
+    bitdepth = 0;
   }
+  else if ( _status != 0 ) {
+    CF_ERROR("'%s': fits_read_key(BITDEPTH) fails: %s", filename.c_str(), fits_errmsg(_status));
+    goto end;
+  }
+
+  _bpp = (bitdepth > 0) ? bitdepth : bitpix2bpp(_bitpix);
 
   /*
    * Get image dimensions
    */
-  if( fits_get_img_dim(fp, &naxis, &(_status = 0)) ) {
+  if ( fits_get_img_dim(fp, &naxis, &(_status = 0)) ) {
     CF_ERROR("'%s': fits_get_img_dim() fails: %s", filename.c_str(), fits_errmsg(_status));
     goto end;
   }
 
   _naxes.resize(naxis, 0);
-  if( fits_get_img_size(fp, naxis, _naxes.data(), &(_status = 0)) ) {
+  if ( fits_get_img_size(fp, naxis, _naxes.data(), &(_status = 0)) ) {
     CF_ERROR("'%s': fits_get_img_size() fails: %s", filename.c_str(), fits_errmsg(_status));
     goto end;
   }
 
-  if( _naxes.size() < 1 || _naxes.size() > 3 ) {
+  if ( _naxes.size() < 2 || _naxes.size() > 3 ) {
     CF_ERROR("'%s': Unsupported FITS image with naxes=%zu", filename.c_str(), _naxes.size());
     _status = BAD_NAXIS;
     goto end;
   }
 
   /*
-   * Get COLORID
+   * Determine COLORID
    */
-  if( _naxes.size() == 2 ) {
+  if ( _naxes.size() == 2 ) {
     fits_read_key(fp, TSTRING, "BAYERPAT", bayerpat, nullptr, &(_status = 0));
-    if( _status == KEY_NO_EXIST ) {
+    if ( _status == KEY_NO_EXIST ) {
       _status = 0;
     }
 
     fits_read_key(fp, TSTRING, "COLORTYP", colortyp, nullptr, &(_status = 0));
-    if( _status == KEY_NO_EXIST ) {
+    if ( _status == KEY_NO_EXIST ) {
       _status = 0;
     }
 
-    if( *bayerpat ) {
+    if ( *bayerpat ) {
       _colorid = fits2colorid(bayerpat);
-
-      // FIXME: For older ZWO files from 2020 that contain a driver bug—
-      // where the metadata specifies "TOP-DOWN" but the pattern is not actually flipped —
-      // provide an option in the UI to manually select the BAYERPAT.
-      if ( _row_order == ROWORDER_BOTTOM_UP && (_naxes[1] % 2 == 0) ) {
-        // _colorid = flip_bayer_vertical(_colorid);
-      }
     }
-    else if( *colortyp ) {
+    else if ( *colortyp ) {
       _colorid = fits2colorid(colortyp);
     }
   }
 
-  if( _colorid == COLORID_UNKNOWN ) {
-    switch (channels()) {
+  if ( _colorid == COLORID_UNKNOWN ) {
+    switch ( channels() ) {
       case 1:
         _colorid = COLORID_MONO;
         break;
@@ -508,16 +670,14 @@ bool c_fits_reader::open(const std::string & filename)
   }
 
 end:
-  if( _status ) {
+  if ( _status ) {
     close();
   }
 
   return _status == 0;
 }
 
-
-bool c_fits_reader::read(cv::OutputArray outImage, int ddepth,
-    cv::OutputArray outWeights /*= cv::noArray()*/)
+bool c_fits_reader::read(cv::OutputArray outImage, int ddepth, cv::OutputArray outWeights)
 {
   if ( !is_open() ) {
     return false;
@@ -537,122 +697,68 @@ bool c_fits_reader::read(cv::OutputArray outImage, int ddepth,
     return false;
   }
 
-  if( outImage.needed() ) {
-
+  if ( outImage.needed() ) {
     outImage.create(size(), CV_MAKETYPE(ddepth, cn));
     cv::Mat & dst = outImage.getMatRef();
-
     const int datatype = cvdepth2datatype(ddepth);
-    const int w = _naxes[0];
-    const int h = _naxes[1];
-    const long row_elements = w;
-    int zero = 0;
 
-    if( cn == 1 ) {
-      long fpixel[2] = { 1, 1 };
-
-      for( int y = 0; y < h; ++y ) {
-        fpixel[0] = 1;
-        fpixel[1] = y + 1;
-        const int target_y = (_row_order == ROWORDER_BOTTOM_UP) ? (h - 1 - y) : y;
-        if( fits_read_pix(fp, datatype, fpixel, row_elements, &zero, dst.ptr(target_y), &zero, &(_status = 0)) ) {
-          CF_ERROR("fits_read_pix() mono row %d fails: %s", y, fits_errmsg(_status));
+    if ( cn == 1 ) {
+      if ( !read_fits_plane(fp, datatype, 1, dst, _status = 0) ) {
+        CF_ERROR("fits_read_pix() mono fails: %s", fits_errmsg(_status));
+        return false;
+      }
+    }
+    else if ( (dst.total() * dst.elemSize()) >= FITS_STREAMING_THRESHOLD_BYTES ) {
+      for ( int i = 0; i < cn; ++i ) {
+        const int target_idx = (cn == 3 && _colorid == COLORID_BGR) ? (2 - i) : i;
+        if ( !read_fits_plane_interleaved(fp, datatype, i + 1, dst, target_idx, _status = 0) ) {
+          CF_ERROR("fits_read_pix() plane %d fails: %s", i, fits_errmsg(_status));
           return false;
         }
       }
     }
     else {
       std::vector<cv::Mat> planes(cn);
-      for( int i = 0; i < cn; ++i ) {
+      for ( int i = 0; i < cn; ++i ) {
         planes[i].create(size(), CV_MAKETYPE(ddepth, 1));
-      }
-
-      long fpixel[3] = { 1, 1, 1 };
-
-      for( int i = 0; i < cn; ++i ) {
-        fpixel[2] = i + 1;
-
-        int target_opencv_idx = i;
-        if( cn == 3 && _colorid == COLORID_BGR ) {
-          if( i == 0 ) {
-            target_opencv_idx = 2; // R
-          }
-          if( i == 1 ) {
-            target_opencv_idx = 1; // G
-          }
-          if( i == 2 ) {
-            target_opencv_idx = 0; // B
-          }
-        }
-
-        cv::Mat & plane = planes[target_opencv_idx];
-
-        for( int y = 0; y < h; ++y ) {
-          fpixel[0] = 1;
-          fpixel[1] = y + 1;
-          const int target_y = (_row_order == ROWORDER_BOTTOM_UP) ? (h - 1 - y) : y;
-          if( fits_read_pix(fp, datatype, fpixel, row_elements, &zero, plane.ptr(target_y), &zero, &(_status = 0)) ) {
-            CF_ERROR("fits_read_pix() plane %d row %d fails: %s", i, y, fits_errmsg(_status));
-            return false;
-          }
+        const int target_idx = (cn == 3 && _colorid == COLORID_BGR) ? (2 - i) : i;
+        if ( !read_fits_plane(fp, datatype, i + 1, planes[target_idx], _status = 0) ) {
+          CF_ERROR("fits_read_pix() plane %d fails: %s", i, fits_errmsg(_status));
+          return false;
         }
       }
-
       cv::merge(planes, dst);
     }
-
-    // FIXME: For older ZWO files from 2020 that contain a driver bug—
-    // where the metadata specifies "TOP-DOWN" but the pattern is not actually flipped —
-    // provide an option in the UI to manually select the BAYERPAT.
-    if ( _row_order == ROWORDER_BOTTOM_UP && (_naxes[1] % 2 == 0) ) {
-      // _colorid = flip_bayer_vertical(_colorid);
-      cv::flip(dst, dst, 0);
-    }
-
   }
 
-  if( outWeights.needed() ) {
+  if ( outWeights.needed() ) {
     bool haveWeights = false;
 
-    if( _num_hdus > 1 ) {
+    if ( _num_hdus > 1 ) {
       int hdu_type = 0;
       fits_movabs_hdu(fp, 2, &hdu_type, &(_status = 0));
 
-      if( _status == 0 && hdu_type == IMAGE_HDU ) {
-        int wbitpix = 0;
-        long wnaxes[2] = { 0, 0 };
-        int wnaxis = 0;
+      if ( _status == 0 && hdu_type == IMAGE_HDU ) {
+        int wbitpix = 0, wnaxis = 0;
+        long wnaxes[] = { 0, 0, 1 };
+        fits_get_img_param(fp, 3, &wbitpix, &wnaxis, wnaxes, &(_status = 0));
 
-        fits_get_img_param(fp, 2, &wbitpix, &wnaxis, wnaxes, &(_status = 0));
-        if( _status == 0 && wnaxis == 2 && wnaxes[0] == _naxes[0] && wnaxes[1] == _naxes[1] ) {
+        const int wcn = (wnaxis == 3) ? *(wnaxes + 2) : 1;
+        const int wddepth = bitpix2ddepth(wbitpix);
 
-          const int wddepth = bitpix2ddepth(wbitpix);
-          if( wddepth >= 0 ) {
-            outWeights.create(size(), CV_MAKETYPE(wddepth, 1));
-            cv::Mat & dstw = outWeights.getMatRef();
-
-            int wdatatype = cvdepth2datatype(wddepth);
-            long welements = wnaxes[0];
-            long fpixel[2] = { 1, 1 };
-            int zero = 0;
-
-            for( int y = 0; y < dstw.rows; ++y ) {
-              fpixel[0] = 1;
-              fpixel[1] = y + 1;
-              const int target_y = (_row_order == ROWORDER_BOTTOM_UP) ? (dstw.rows - 1 - y) : y;
-              if( fits_read_pix(fp, wdatatype, fpixel, welements, &zero, dstw.ptr(target_y), &zero, &(_status = 0)) ) {
-                CF_ERROR("fits_read_pix() mono row %d fails: %s", y, fits_errmsg(_status));
-                return false;
-              }
-            }
+        if ( ( _status == 0) && (wnaxis == 2 || wnaxis == 3) && (wnaxes[0] == _naxes[0]) && (wnaxes[1] == _naxes[1])
+            && (wcn == 1 || wcn == cn) && wddepth >= 0 ) {
+          outWeights.create(size(), CV_MAKETYPE(wddepth, wcn));
+          cv::Mat & dstw = outWeights.getMatRef();
+          if ( !read_fits_mat(fp, cvdepth2datatype(wddepth), dstw, _colorid, _status = 0) ) {
+            CF_ERROR("fits_read_pix() weights fails: %s", fits_errmsg(_status));
+            return false;
           }
+          haveWeights = true;
         }
       }
 
-      if( _status == 0 ) {
-        haveWeights = true;
-      }
-      else {
+      if ( _status != 0 ) {
         CF_ERROR("Error reading weights extension layer: %s", fits_errmsg(_status));
         _status = 0;
       }
@@ -661,7 +767,7 @@ bool c_fits_reader::read(cv::OutputArray outImage, int ddepth,
       fits_movabs_hdu(fp, 1, &back_hdu_type, &(_status = 0));
     }
 
-    if( !haveWeights ) {
+    if ( !haveWeights ) {
       outWeights.release();
     }
   }
@@ -691,14 +797,14 @@ bool c_fits_writer::write(const std::string & filename, cv::InputArray image, en
     return false;
   }
 
-  if( !weights.empty() ) {
-    if( weights.channels() != 1 ) {
-      CF_ERROR("c_fits_writer: Not supported weights.channels()=%d, "
-          "single channel image expected", weights.channels());
+  if ( !weights.empty() ) {
+    if ( weights.channels() != 1 && weights.channels() != image.channels() ) {
+      CF_ERROR("c_fits_writer: Not supported weights.channels()=%d (expected 1 or %d)",
+          weights.channels(), image.channels());
       return false;
     }
 
-    if( weights.size() != image.size() ) {
+    if ( weights.size() != image.size() ) {
       CF_ERROR("c_fits_writer: image (%dx%d) and mask (weights) sizes %dx%d do not match",
           image.cols(), image.rows(), weights.cols(), weights.rows());
       return false;
@@ -734,14 +840,12 @@ bool c_fits_writer::write(const std::string & filename, cv::InputArray image, en
     return false;
   }
 
-  // Still not sure if I should or not export this keyword
-//  fits_write_key(fp, TSTRING, "ROWORDER", (void*) "BOTTOM-UP", "Row order standard", &_status);
-
-   const char * bayer_str = colorid2fits(colorid);
-//  const enum COLORID fits_colorid = (src.rows % 2 == 0) ? flip_bayer_vertical(colorid) : colorid;
-//  const char * bayer_str = colorid2fits(fits_colorid);
+  const char * bayer_str = colorid2fits(colorid);
   if( bayer_str != nullptr ) {
     fits_write_key(fp, TSTRING, "BAYERPAT", (void*) bayer_str, "Bayer color pattern", &_status);
+  }
+  if ( _bpp > 0 ) {
+    fits_write_key(fp, TINT, "BITDEPTH", &_bpp, "Effective bits per pixel", &_status);
   }
 
   for( const auto & key : _header ) {
@@ -755,91 +859,36 @@ bool c_fits_writer::write(const std::string & filename, cv::InputArray image, en
     }
   }
 
-  long fpixel[3] = { 1, 1, 1 };
-  const long row_elements = src.cols;
-
-  if( naxis == 2 ) {
-    for( int y = 0; y < src.rows; ++y ) {
-      fpixel[0] = 1;
-      fpixel[1] = y + 1;
-      const int src_y = src.rows - 1 - y;
-      fits_write_pix(fp, datatype, fpixel, row_elements, (void*) src.ptr(src_y), &_status);
-      if( _status ) {
-        break;
-      }
-    }
-  }
-  else {
-    std::vector<cv::Mat> planes;
-    cv::split(src, planes);
-
-    std::vector<int> channel_order(cn);
-    for( int i = 0; i < cn; ++i ) {
-      channel_order[i] = i;
-    }
-
-    if( cn == 3 && colorid == COLORID_BGR ) {
-      channel_order[0] = 2; // R
-      channel_order[1] = 1; // G
-      channel_order[2] = 0; // B
-    }
-
-    for( int i = 0; i < cn; ++i ) {
-      fpixel[2] = i + 1;
-      const cv::Mat & plane = planes[channel_order[i]];
-      for( int y = 0; y < plane.rows; ++y ) {
-        fpixel[0] = 1;
-        fpixel[1] = y + 1;
-        const int src_y = plane.rows - 1 - y;
-        fits_write_pix(fp, datatype, fpixel, row_elements, (void*) plane.ptr(src_y), &_status);
-        if( _status ) {
-          break;
-        }
-      }
-      if( _status ) {
-        break;
-      }
-    }
-  }
-
-  if( _status ) {
+  if ( !write_fits_mat(fp, datatype, src, colorid, _status = 0) ) {
     CF_ERROR("fits_write_pix() fails: %s", fits_errmsg(_status));
     close();
     return false;
   }
 
-  if( !weights.empty() ) {
+  if ( !weights.empty() ) {
     int wbitpix = BYTE_IMG, wdatatype = TBYTE;
-    if( !cvdepth2fits(weights.depth(), &wbitpix, &wdatatype) ) {
-      CF_ERROR("Unsupported weights.depth() =%d", weights.depth());
+    if ( !cvdepth2fits(weights.depth(), &wbitpix, &wdatatype) ) {
+      CF_ERROR("Unsupported weights.depth()=%d", weights.depth());
       close();
       return false;
     }
 
     const cv::Mat wsrc = weights.getMat();
-    long wnaxes[2] = { wsrc.cols, wsrc.rows };
+    const int wcn = wsrc.channels();
+    const int wnaxis = (wcn > 1) ? 3 : 2;
+    long wnaxes[] = { wsrc.cols, wsrc.rows, wcn };
 
-    if( fits_create_img(fp, wbitpix, 2, wnaxes, &_status) ) {
+    if ( fits_create_img(fp, wbitpix, wnaxis, wnaxes, &_status) ) {
       CF_ERROR("fits_create_img(HDU 1) failed: %s", fits_errmsg(_status));
       close();
       return false;
     }
 
-    const char * ext_name = weights.depth() == CV_8U ? "MASK" : "WEIGHTS";
+    const char * ext_name = (wsrc.depth() == CV_8U) ? "MASK" : "WEIGHTS";
     fits_write_key(fp, TSTRING, "EXTNAME", (void*) ext_name, "Extension Layer Name", &_status);
 
-    long wfpixel[2];
-    for( int y = 0; y < wsrc.rows; ++y ) {
-      wfpixel[0] = 1;
-      wfpixel[1] = y + 1;
-      const int src_y = wsrc.rows - 1 - y;
-      fits_write_pix(fp, wdatatype, wfpixel,  wsrc.cols, (void*) wsrc.ptr(src_y), &_status);
-      if( _status ) {
-        break;
-      }
-    }
-
-    if( _status ) {
+    // If weights is multi-channel then pass the same colorid so that the BGR/RGB order matches the main HDU
+    if ( !write_fits_mat(fp, wdatatype, wsrc, colorid, _status = 0) ) {
       CF_ERROR("Error writing extension pixels: %s", fits_errmsg(_status));
       close();
       return false;
@@ -849,6 +898,5 @@ bool c_fits_writer::write(const std::string & filename, cv::InputArray image, en
   close();
   return true;
 }
-
 
 #endif // HAVE_CFITSIO

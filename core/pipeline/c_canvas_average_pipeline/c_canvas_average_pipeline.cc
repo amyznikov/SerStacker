@@ -14,7 +14,7 @@
 #include <core/io/c_stdio_file.h>
 #include <core/readdir.h>
 
-extern void set_dump_transfrom_estimation(bool v);
+// extern void set_dump_transfrom_estimation(bool v);
 
 c_canvas_average_pipeline::c_canvas_average_pipeline(const std::string & name,
     const c_input_sequence::sptr & input_sequence) :

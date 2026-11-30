@@ -30,6 +30,7 @@ pacman -S \
 	v4l-utils \
 	ffmpeg \
 	tinyxml2 \
-	libconfig
+	libconfig \
+	xorg-xwayland
 
 #	qt5-websockets

@@ -180,13 +180,13 @@ bool estimate_total_euclidean_transform(c_euclidean_image_transform * transform,
   return true;
 }
 
-#include <core/io/c_stdio_file.h>
-
-static bool _dump_transfrom_estimation = false;
-void set_dump_transfrom_estimation(bool v)
-{
-  _dump_transfrom_estimation = v;
-}
+//#include <core/io/c_stdio_file.h>
+//
+//static bool _dump_transfrom_estimation = false;
+//void set_dump_transfrom_estimation(bool v)
+//{
+//  _dump_transfrom_estimation = v;
+//}
 
 //
 // Find optimal rotation and translation between corresponding 3D points.
@@ -267,16 +267,15 @@ bool estimate_translation_and_rotation(c_euclidean_image_transform * transform,
     transform->set_rotation(angle);
     transform->set_translation(Translation);
 
-    c_stdio_file fp;
-
-    if ( _dump_transfrom_estimation ) {
-      if ( !fp.open(ssprintf("/home/projects/temp/TE/TE.%03d.txt", iteration), "w") ) {
-        CF_ERROR("Can not create '%s': %s", fp.cfilename(), strerror(errno));
-      }
-      else {
-        fprintf(fp, "k\tRx\tRy\tCx\tCy\t\tRRx\tRRy\tdx\tdy\tresidual\n");
-      }
-    }
+//    c_stdio_file fp;
+//    if ( _dump_transfrom_estimation ) {
+//      if ( !fp.open(ssprintf("/home/projects/temp/TE/TE.%03d.txt", iteration), "w") ) {
+//        CF_ERROR("Can not create '%s': %s", fp.cfilename(), strerror(errno));
+//      }
+//      else {
+//        fprintf(fp, "k\tRx\tRy\tCx\tCy\t\tRRx\tRRy\tdx\tdy\tresidual\n");
+//      }
+//    }
 
 
     transform->remap(matched_reference_positions, remaped_positions);
@@ -292,28 +291,28 @@ bool estimate_translation_and_rotation(c_euclidean_image_transform * transform,
         rmse += residual;
         residuals[k] = residual;
 
-        if ( fp ) {
-          fprintf(fp, "%4d"
-              "\t%+9.3f\t%+9.3f"
-              "\t%+9.3f\t%+9.3f"
-              "\t%+9.3f\t%+9.3f"
-              "\t%+9.3f\t%+9.3f"
-              "\t%+9.3f"
-              "\n",
-              k,
-              rp.x, rp.y,
-              cp.x, cp.y,
-              rrp.x, rrp.y,
-              dx, dy,
-              std::sqrt(residual)
-              );
-        }
+//        if ( fp ) {
+//          fprintf(fp, "%4d"
+//              "\t%+9.3f\t%+9.3f"
+//              "\t%+9.3f\t%+9.3f"
+//              "\t%+9.3f\t%+9.3f"
+//              "\t%+9.3f\t%+9.3f"
+//              "\t%+9.3f"
+//              "\n",
+//              k,
+//              rp.x, rp.y,
+//              cp.x, cp.y,
+//              rrp.x, rrp.y,
+//              dx, dy,
+//              std::sqrt(residual)
+//              );
+//        }
       }
     }
 
-    if ( fp ) {
-      fp.close();
-    }
+//    if ( fp ) {
+//      fp.close();
+//    }
 
     rmse /= num_inliers;
 
@@ -599,7 +598,7 @@ bool estimate_semi_quadratic_transform(c_semi_quadratic_image_transform * transf
           }
         }
 
-        CF_DEBUG("outliers : %d / %d / %d sigma=%g", outliers, n, N, sqrt(s));
+        // CF_DEBUG("outliers : %d / %d / %d sigma=%g", outliers, n, N, sqrt(s));
 
         if( outliers && (n -= outliers) >= 6 ) {
           continue;
@@ -726,7 +725,7 @@ bool estimate_quadratic_transform(c_quadratic_image_transform * transform,
           }
         }
 
-        CF_DEBUG("outliers : %d / %d / %d sigma=%g", outliers, n, N, sqrt(s));
+        // CF_DEBUG("outliers : %d / %d / %d sigma=%g", outliers, n, N, sqrt(s));
 
         if( outliers && (n -= outliers) >= 6 ) {
           continue;
@@ -810,8 +809,6 @@ bool estimate_image_transform(c_image_transform * transform,
     CF_ERROR("No image transform specified");
     return false;
   }
-
-  CF_DEBUG("matched_current_positions.size=%zu", matched_current_positions.size());
 
   try {
 

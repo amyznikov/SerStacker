@@ -183,7 +183,8 @@ void QThumbnailsListWidget::updateIcon(const QIcon & icon, const QString & fullP
     foundItem->setData(Qt::UserRole, data);
     foundItem->setIcon(icon.isNull() ? badimage_icon : icon);
     if ( !foundItem->isHidden() ) {
-      repaint();
+      //repaint();
+      update();
     }
   }
 }
@@ -623,7 +624,7 @@ void QThumbnailsView::extractMissingThumbiails()
     _listWidget->updateItemsLayout();
   }
   else if ( hasupdates ) {
-    _listWidget->repaint();
+    _listWidget->update(); // repaint();
   }
 }
 

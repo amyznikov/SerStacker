@@ -18,9 +18,19 @@ using namespace serstacker;
 
 int main(int argc, char *argv[])
 {
+#ifdef Q_OS_LINUX
+  // Lot of painting works totally bad on wayland, prefer xcb by default
+  if( qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") ) {
+    // Fallback "xcb;wayland" of XWayland notg found,
+    qputenv("QT_QPA_PLATFORM", "xcb;wayland");
+    fprintf(stderr, "[SerStacker] Notice: forcing QPA platform 'xcb;wayland' "
+        "(set QT_QPA_PLATFORM=wayland to override)\n");
+  }
+#endif
+
   // My OpenCV build has problems with OCL.
   // Comment out this line if you want to allow OCL in OpenCV
-  cv::ocl::setUseOpenCL(false);
+  // cv::ocl::setUseOpenCL(false);
 
   QApplication app(argc, argv);
 

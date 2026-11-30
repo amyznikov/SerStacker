@@ -32,15 +32,6 @@ enum frame_accumulation_method
   frame_accumulation_cfa_drizzle,
 };
 
-//enum frame_upscale_option
-//{
-//  frame_upscale_none = 0,
-//  frame_upscale_x15 = 1,
-//  frame_upscale_x20 = 2,
-//  frame_upscale_x30 = 3,
-//  frame_upscale_x40 = 4,
-//};
-
 struct c_image_stacking_input_options :
     c_image_stacking_pipeline_base_input_options
 {
@@ -50,11 +41,6 @@ struct c_image_stacking_input_options :
 };
 
 
-//struct c_frame_upscale_options
-//{
-//  enum frame_upscale_option upscale = frame_upscale_none;
-//};
-//
 struct c_frame_accumulation_options
 {
   enum frame_accumulation_method accumulation_method = frame_accumulation_weighted_average;
@@ -68,7 +54,6 @@ struct c_image_processing_options
   c_image_processor::sptr feature_image_processor;
   c_image_processor::sptr ecc_image_processor;
   c_image_processor::sptr aligned_image_processor;
-  // c_image_processor::sptr incremental_frame_processor;
   c_image_processor::sptr accumulated_image_processor;
 
   bool serialize(c_config_setting settings) const;
@@ -94,7 +79,9 @@ struct c_image_stacking_output_options  :
   bool save_feature_frames = false;
   bool save_ecc_frames = false;
   bool save_aligned_frames = false;
-  // bool save_incremental_frames = false;
+  bool save_aligned_weights = false;
+  bool save_aligned_remap = false;
+  bool save_incremental_frames = false;
   bool save_eccflow_frames = false;
   bool save_sparse_match_blend_frames = false;
   bool save_sparse_matches_video = false;
@@ -107,8 +94,13 @@ struct c_image_stacking_output_options  :
   c_output_frame_writer_options output_preprocessed_video_options;
   c_output_frame_writer_options output_feature_video_options;
   c_output_frame_writer_options output_ecc_video_options;
+
   c_output_frame_writer_options output_aligned_video_options;
-  //c_output_frame_writer_options output_incremental_video_options;
+  c_output_frame_writer_options output_aligned_weights_options;
+  c_output_frame_writer_options output_aligned_remap_options;
+
+  c_output_frame_writer_options output_incremental_video_options;
+  c_output_frame_writer_options output_incremental_weigths_options;
   c_output_frame_writer_options output_sparse_match_blend_options;
   c_output_frame_writer_options output_sparse_matches_video_options;
   c_eccflow_output_frame_writer_options output_eccflow_options;
@@ -229,24 +221,13 @@ protected:
   bool save_ecc_video(int seqindex);
   bool save_eccflow_video(int seqindex);
   bool save_aligned_video(const cv::Mat & current_frame, const cv::Mat & curren_mask, int seqindex);
-  //bool save_incremental_video(const cv::Mat & current_frame, const cv::Mat & curren_mask, int seqindex);
+  bool save_aligned_remap(const cv::Mat2f & rmap, int seqindex);
+  bool save_incremental_video(const cv::Mat & current_frame, const cv::Mat & curren_mask, int seqindex);
   bool save_accumulation_masks_video(const cv::Mat & current_frame, const cv::Mat & curren_mask, int seqindex);
   bool save_sparse_matches_video(int seqindex);
   bool flush_substack_frame(const cv::Mat & avg, const cv::Mat & weights);
 
   std::string generate_output_file_name() const;
-
-//  static void upscale_image(enum frame_upscale_option scale,
-//      cv::InputArray src, cv::InputArray srcmask,
-//      cv::OutputArray dst, cv::OutputArray dstmask);
-
-//  static void upscale_remap(enum frame_upscale_option scale,
-//      cv::InputArray srcmap,
-//      cv::OutputArray dstmap);
-//
-//  static void upscale_optflow(enum frame_upscale_option scale,
-//      cv::InputArray srcmap,
-//      cv::OutputArray dstmap);
 
   bool compute_weights_required(const c_frame_accumulation_options & opts) const;
   void compute_weights(const c_frame_accumulation_options & opts, const cv::Mat & src, const cv::Mat & srcmask,  cv::Mat & dst) const;
@@ -255,7 +236,6 @@ protected:
 protected:
   c_image_stacking_input_options _input_options;
   c_roi_selection_options _roi_selection_options;
-  //c_frame_upscale_options _upscale_options;
   c_image_stacking_master_options _master_options;
   c_image_stacking_options _stack_options;
   c_camera_intrinsics _camera_intrinsics;
@@ -277,10 +257,16 @@ protected:
   c_output_frame_writer _feaure_writer;
   c_output_frame_writer _ecc_writer;
   c_output_frame_writer _eccflow_writer;
+
   c_output_frame_writer _aligned_video_writer;
-  // c_output_frame_writer _incremental_video_writer;
+  c_output_frame_writer _aligned_weights_writer;
+  c_output_frame_writer _aligned_remap_writer;
+
   c_output_frame_writer _accumulation_masks_writer;
   c_output_frame_writer _sparse_matches_video_writer;
+
+  c_output_frame_writer _incremental_video_writer;
+  c_output_frame_writer _incremental_weights_writer;
 
   int _pipeline_stage = 0;
   bool _generating_master_frame = false;

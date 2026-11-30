@@ -991,7 +991,7 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
   cv::Mat current_mask, current_binary_mask, current_weights;
   cv::Mat2f current_remap;
 
-#define DUMP_TRANS 0
+#define DUMP_TRANS 1
 #if DUMP_TRANS
   c_stdio_file fp;
 #endif
@@ -1366,7 +1366,7 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
           }
         }
 
-        if( _output_options.save_aligned_frames ) {
+        if( _output_options.save_aligned_frames || _output_options.save_aligned_weights ) {
           if( !save_aligned_video(current_frame, current_weights, input_sequence->current_pos() - 1) ) {
             CF_ERROR("save_aligned_frame() fails");
             return false;
@@ -1421,18 +1421,31 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
           drizzle->set_bayer_pattern(_raw_bayer_colorid);
         }
 
-        if( true ) {
-          double minv = 0, maxv = 0;
-
-          cv::minMaxLoc(_raw_bayer_image, &minv, &maxv);
-          CF_DEBUG("drizzle->add: _raw_bayer_image.depth=%d minv=%g maxv=%g", _raw_bayer_image.depth(), minv, maxv);
-
-          minv = 0, maxv = 0;
-          cv::minMaxLoc(current_weights, &minv, &maxv);
-          CF_DEBUG("drizzle->add: current_weights.depth=%d minv=%g maxv=%g", current_weights.depth(), minv, maxv);
-        }
         drizzle->set_remap(current_remap);
         drizzle->add(_raw_bayer_image, current_weights);
+
+//        if( _output_options.save_aligned_frames || _output_options.save_aligned_weights  ) {
+//          if( !save_aligned_video(drizzle->aa(), drizzle->cc(), input_sequence->current_pos() - 1) ) {
+//            CF_ERROR("save_aligned_frame() fails");
+//            return false;
+//          }
+//          if( canceled() ) {
+//            set_status_msg("canceled");
+//            break;
+//          }
+//        }
+//        if( _output_options.save_aligned_remap) {
+//          if( !save_aligned_remap(drizzle->rr(), input_sequence->current_pos() - 1) ) {
+//            CF_ERROR("save_aligned_remap() fails");
+//            return false;
+//          }
+//          if( canceled() ) {
+//            set_status_msg("canceled");
+//            break;
+//          }
+//        }
+
+
       }
       else {
         INSTRUMENT_REGION("frame_accumulation");
@@ -1448,6 +1461,15 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
         break;
       }
 
+      if ( _output_options.save_incremental_frames ) {
+        cv::Mat avg, mask;
+        if ( _frame_accumulation->compute(avg, mask) ) {
+          if ( !save_incremental_video(avg, mask, curpos) ) {
+            CF_ERROR("save_incremental_video() fails");
+            return false;
+          }
+        }
+      }
     }
 
     /////////////////////////////////////
@@ -1862,8 +1884,17 @@ bool c_image_stacking_pipeline::serialize(c_config_setting settings, bool save)
     }
 
     SERIALIZE_OPTION(section, save, _output_options, save_aligned_frames);
+    SERIALIZE_OPTION(section, save, _output_options, save_aligned_weights);
+    SERIALIZE_OPTION(section, save, _output_options, save_aligned_remap);
+
     if( (subsection = get_group(section, save, "output_aligned_video_options")) ) {
       SERIALIZE_OPTION(subsection, save, _output_options, output_aligned_video_options);
+    }
+    if( (subsection = get_group(section, save, "output_aligned_weights_options")) ) {
+      SERIALIZE_OPTION(subsection, save, _output_options, output_aligned_weights_options);
+    }
+    if( (subsection = get_group(section, save, "output_aligned_remap_options")) ) {
+      SERIALIZE_OPTION(subsection, save, _output_options, output_aligned_remap_options);
     }
 
     SERIALIZE_OPTION(section, save, _output_options, save_feature_frames);
@@ -1891,10 +1922,13 @@ bool c_image_stacking_pipeline::serialize(c_config_setting settings, bool save)
       SERIALIZE_OPTION(subsection, save, _output_options, output_accw_options);
     }
 
-//    SERIALIZE_OPTION(section, save, _output_options, save_incremental_frames);
-//    if( (subsection = get_group(section, save, "output_incremental_video_options")) ) {
-//      SERIALIZE_OPTION(subsection, save, _output_options, output_incremental_video_options);
-//    }
+    SERIALIZE_OPTION(section, save, _output_options, save_incremental_frames);
+    if( (subsection = get_group(section, save, "output_incremental_video_options")) ) {
+      SERIALIZE_OPTION(subsection, save, _output_options, output_incremental_video_options);
+    }
+    if( (subsection = get_group(section, save, "output_incremental_weigths_options")) ) {
+      SERIALIZE_OPTION(subsection, save, _output_options, output_incremental_weigths_options);
+    }
 
     SERIALIZE_OPTION(section, save, _output_options, save_eccflow_frames);
     if( (subsection = get_group(section, save, "output_eccflow_options")) ) {
@@ -2150,10 +2184,12 @@ const c_ctlist<c_image_stacking_pipeline> & c_image_stacking_pipeline::getcontro
           ctlbind(ctls, "Save Feature Frames",CTL_CONTEXT(cctx, save_feature_frames), "save_feature_frames");
           ctlbind(ctls, "Save ECC Frames",CTL_CONTEXT(cctx, save_ecc_frames), "save_ecc_frames");
           ctlbind(ctls, "Save Aligned Frames",CTL_CONTEXT(cctx, save_aligned_frames), "");
+          ctlbind(ctls, "Save Aligned Weights",CTL_CONTEXT(cctx, save_aligned_weights), "");
+          ctlbind(ctls, "Save Aligned Remap",CTL_CONTEXT(cctx, save_aligned_remap), "");
           ctlbind(ctls, "Save ACC",CTL_CONTEXT(cctx, save_acc), "");
           ctlbind(ctls, "Save ACCM",CTL_CONTEXT(cctx, save_accm), "");
           ctlbind(ctls, "Save ACCW",CTL_CONTEXT(cctx, save_accw), "");
-          // ctlbind(ctls, "Save Incremental Frames",CTL_CONTEXT(cctx, save_incremental_frames), "");
+          ctlbind(ctls, "Save Incremental Frames",CTL_CONTEXT(cctx, save_incremental_frames), "");
           ctlbind(ctls, "Save eccflow maps",CTL_CONTEXT(cctx, save_eccflow_frames), "");
           ctlbind(ctls, "Save sparse matches video",CTL_CONTEXT(cctx, save_sparse_matches_video), "");
           ctlbind(ctls, "Save sparse matches blend",CTL_CONTEXT(cctx, save_sparse_match_blend_frames), "");
@@ -2161,8 +2197,6 @@ const c_ctlist<c_image_stacking_pipeline> & c_image_stacking_pipeline::getcontro
           ctlbind_expandable_group(ctls, "Save SubStacks ..", CTL_CONTEXT(cctx, save_substacks));
             ctlbind(ctls, "substack_frames", CTL_CONTEXT(cctx, substack_frames),
                 "Save substack every substack_frames accumulated and reset accumulator");
-//            ctlbind(ctls, "update_substack_reference", CTL_CONTEXT(cctx, update_substack_reference),
-//                "Update registration reference frame after flushing substack");
             ctlbind(ctls, "max_translation", CTL_CONTEXT(cctx, max_substack_translation),
                 "Max translation between frames between subrask flush");
             ctlbind(ctls, CTL_CONTEXT(cctx, substack_output_options));
@@ -2184,6 +2218,15 @@ const c_ctlist<c_image_stacking_pipeline> & c_image_stacking_pipeline::getcontro
             ctlbind(ctls,CTL_CONTEXT(cctx, output_aligned_video_options));
           ctlbind_end_group(ctls);
 
+          ctlbind_expandable_group(ctls, "Save Aligned Weights", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_aligned_weights_options));
+          ctlbind_end_group(ctls);
+
+          ctlbind_expandable_group(ctls, "Save Aligned Remap", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_aligned_remap_options));
+          ctlbind_end_group(ctls);
+
+
           ctlbind_expandable_group(ctls, "Save ACC", "");
             ctlbind(ctls,CTL_CONTEXT(cctx, output_acc_options));
           ctlbind_end_group(ctls);
@@ -2196,9 +2239,13 @@ const c_ctlist<c_image_stacking_pipeline> & c_image_stacking_pipeline::getcontro
             ctlbind(ctls,CTL_CONTEXT(cctx, output_accw_options));
           ctlbind_end_group(ctls);
 
-//          ctlbind_expandable_group(ctls, "Save Incremental Frames", "");
-//            ctlbind(ctls,CTL_CONTEXT(cctx, output_incremental_video_options));
-//          ctlbind_end_group(ctls);
+          ctlbind_expandable_group(ctls, "Save Incremental Frames", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_incremental_video_options));
+          ctlbind_end_group(ctls);
+
+          ctlbind_expandable_group(ctls, "Save Incremental Weigths", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_incremental_weigths_options));
+          ctlbind_end_group(ctls);
 
           ctlbind_expandable_group(ctls, "Save eccflow maps", "");
             ctlbind(ctls,CTL_CONTEXT(cctx, output_eccflow_options));
@@ -2495,58 +2542,126 @@ bool c_image_stacking_pipeline::save_eccflow_video(int seqindex)
 
 bool c_image_stacking_pipeline::save_aligned_video(const cv::Mat & current_frame, const cv::Mat & current_mask, int seqindex)
 {
-  if( !_output_options.save_aligned_frames ) {
-    return true;
+  if( _output_options.save_aligned_frames && !current_frame.empty() ) {
+
+    const c_output_frame_writer_options & output_opts = _output_options.output_aligned_video_options;
+    c_output_frame_writer & writer = _aligned_video_writer;
+
+    bool fOK = add_output_writer(writer, output_opts,
+        ssprintf(".aligned%s", _generating_master_frame ? "-master" : ""),
+        ".ser");
+
+    if( !fOK ) {
+      CF_ERROR("Can not open output writer '%s'", writer.filename().c_str());
+      return false;
+    }
+
+    if ( !writer.write(current_frame, cv::noArray(), seqindex)) {
+      CF_ERROR("writer.write() fails. current_frame: %dx%d depth=%d channels=%d. current_mask: %dx%d depth=%d channels=%d. ",
+          current_frame.cols, current_frame.rows, current_frame.depth(), current_frame.channels(),
+          current_mask.cols, current_mask.rows, current_mask.depth(), current_mask.channels());
+    }
   }
 
-  const c_output_frame_writer_options & output_opts = _output_options.output_aligned_video_options;
-  c_output_frame_writer & writer = _aligned_video_writer;
+  if( _output_options.save_aligned_weights && !current_mask.empty() ) {
 
-  const bool fOK =
-      add_output_writer(writer, output_opts,
-          ssprintf(".aligned%s",_generating_master_frame ? "-master" : ""),
-          ".avi");
+    const c_output_frame_writer_options & output_opts = _output_options.output_aligned_weights_options;
+    c_output_frame_writer & writer = _aligned_weights_writer;
 
-  if( !fOK ) {
-    CF_ERROR("Can not open output writer '%s'",
-        writer.filename().c_str());
-    return false;
+    bool fOK = add_output_writer(writer, output_opts,
+        ssprintf(".aligned-weights%s", _generating_master_frame ? "-master" : ""),
+        ".ser");
+
+    if( !fOK ) {
+      CF_ERROR("Can not open output writer '%s'", writer.filename().c_str());
+      return false;
+    }
+
+    if ( !writer.write(current_mask, cv::noArray(), seqindex)) {
+      CF_ERROR("writer.write() fails. current_frame: %dx%d depth=%d channels=%d. current_mask: %dx%d depth=%d channels=%d. ",
+          current_frame.cols, current_frame.rows, current_frame.depth(), current_frame.channels(),
+          current_mask.cols, current_mask.rows, current_mask.depth(), current_mask.channels());
+      return false;
+    }
   }
 
-  const bool fOk = writer.write(current_frame, current_mask, seqindex);
-  if ( !fOk ) {
-    CF_ERROR("writer.write() fails. current_frame: %dx%d depth=%d channels=%d. current_mask: %dx%d depth=%d channels=%d. ",
-        current_frame.cols, current_frame.rows, current_frame.depth(), current_frame.channels(),
-        current_mask.cols, current_mask.rows, current_mask.depth(), current_mask.channels());
+  return true;
+}
+
+bool c_image_stacking_pipeline::save_aligned_remap(const cv::Mat2f & rmap, int seqindex)
+{
+  if( _output_options.save_aligned_remap && !rmap.empty() ) {
+
+    const c_output_frame_writer_options & output_opts = _output_options.output_aligned_remap_options;
+    c_output_frame_writer & writer = _aligned_remap_writer;
+
+    bool fOK = add_output_writer(writer, output_opts,
+        ssprintf(".aligned-remap%s", _generating_master_frame ? "-master" : ""),
+        ".ser");
+
+    if( !fOK ) {
+      CF_ERROR("Can not open output writer '%s'", writer.filename().c_str());
+      return false;
+    }
+
+    if ( !writer.write(rmap, cv::noArray(), seqindex)) {
+      CF_ERROR("writer.write() fails");
+      return false;
+    }
   }
 
-  return fOk;
+  return true;
 }
 
 
-//bool c_image_stacking_pipeline::save_incremental_video(const cv::Mat & current_frame, const cv::Mat & current_mask, int seqindex)
-//{
-//  if ( !_output_options.save_incremental_frames ) {
-//    return true;
-//  }
-//
-//  const c_output_frame_writer_options & output_opts = _output_options.output_incremental_video_options;
-//  c_output_frame_writer & writer = _incremental_video_writer;
-//
-//
-//  const bool fOK =
-//      add_output_writer(writer, output_opts,
-//          ssprintf(".incremental%s",_generating_master_frame ? "-master" : ""),
-//          ".avi");
-//
-//  if( !fOK ) {
-//    CF_ERROR("Can not open output writer '%s'",
-//        writer.filename().c_str());
-//    return false;
-//  }
-//
-//  return writer.write(current_frame, current_mask, seqindex);
-//}
+bool c_image_stacking_pipeline::save_incremental_video(const cv::Mat & current_frame, const cv::Mat & current_mask, int seqindex)
+{
+  if ( !_output_options.save_incremental_frames ) {
+    return true;
+  }
+
+  if ( !current_frame.empty() ) {
+    const c_output_frame_writer_options & output_opts = _output_options.output_incremental_video_options;
+    c_output_frame_writer & writer = _incremental_video_writer;
+
+    const bool fOK =
+        add_output_writer(writer, output_opts,
+            ssprintf(".incremental%s",_generating_master_frame ? "-master" : ""),
+            ".ser");
+
+    if( !fOK ) {
+      CF_ERROR("Can not open output writer '%s'", writer.filename().c_str());
+      return false;
+    }
+
+    if ( !writer.write(current_frame, cv::noArray(), seqindex) ) {
+      CF_ERROR("writer.write() fails: '%s'", writer.filename().c_str());
+      return false;
+    }
+  }
+
+  if ( !current_mask.empty() ) {
+    const c_output_frame_writer_options & output_opts = _output_options.output_incremental_weigths_options;
+    c_output_frame_writer & writer = _incremental_weights_writer;
+
+    const bool fOK =
+        add_output_writer(writer, output_opts,
+            ssprintf(".incremental-weights%s",_generating_master_frame ? "-master" : ""),
+            ".ser");
+
+    if( !fOK ) {
+      CF_ERROR("Can not open output writer '%s'", writer.filename().c_str());
+      return false;
+    }
+
+    if ( !writer.write(current_frame, cv::noArray(), seqindex) ) {
+      CF_ERROR("writer.write() fails: '%s'", writer.filename().c_str());
+      return false;
+    }
+  }
+
+  return true;
+}
 
 bool c_image_stacking_pipeline::save_accumulation_masks_video(const cv::Mat & current_frame, const cv::Mat & current_mask, int seqindex)
 {

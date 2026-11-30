@@ -133,7 +133,6 @@ void accumulate_cfa_pixel(float px, float py,
   accp[c10] += v10 * w10; cntrp[c10] += w10;
   accp[c11] += v11 * w11; cntrp[c11] += w11;
 }
-
 } // namespace
 
 template<class _Tp, class _Tpw>

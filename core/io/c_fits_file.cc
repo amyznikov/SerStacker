@@ -112,16 +112,16 @@ static inline int cvdepth2datatype(int depth)
   return datatype;
 }
 
-static enum COLORID flip_bayer_vertical(enum COLORID colorid)
-{
-  switch (colorid) {
-    case COLORID_BAYER_RGGB: return COLORID_BAYER_GBRG;
-    case COLORID_BAYER_GBRG: return COLORID_BAYER_RGGB;
-    case COLORID_BAYER_GRBG: return COLORID_BAYER_BGGR;
-    case COLORID_BAYER_BGGR: return COLORID_BAYER_GRBG;
-    default: return colorid;
-  }
-}
+//static enum COLORID flip_bayer_vertical(enum COLORID colorid)
+//{
+//  switch (colorid) {
+//    case COLORID_BAYER_RGGB: return COLORID_BAYER_GBRG;
+//    case COLORID_BAYER_GBRG: return COLORID_BAYER_RGGB;
+//    case COLORID_BAYER_GRBG: return COLORID_BAYER_BGGR;
+//    case COLORID_BAYER_BGGR: return COLORID_BAYER_GRBG;
+//    default: return colorid;
+//  }
+//}
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -488,7 +488,7 @@ bool c_fits_reader::open(const std::string & filename)
       // where the metadata specifies "TOP-DOWN" but the pattern is not actually flipped —
       // provide an option in the UI to manually select the BAYERPAT.
       if ( _row_order == ROWORDER_BOTTOM_UP && (_naxes[1] % 2 == 0) ) {
-        _colorid = flip_bayer_vertical(_colorid);
+        // _colorid = flip_bayer_vertical(_colorid);
       }
     }
     else if( *colortyp ) {
@@ -600,6 +600,15 @@ bool c_fits_reader::read(cv::OutputArray outImage, int ddepth,
 
       cv::merge(planes, dst);
     }
+
+    // FIXME: For older ZWO files from 2020 that contain a driver bug—
+    // where the metadata specifies "TOP-DOWN" but the pattern is not actually flipped —
+    // provide an option in the UI to manually select the BAYERPAT.
+    if ( _row_order == ROWORDER_BOTTOM_UP && (_naxes[1] % 2 == 0) ) {
+      // _colorid = flip_bayer_vertical(_colorid);
+      cv::flip(dst, dst, 0);
+    }
+
   }
 
   if( outWeights.needed() ) {
@@ -726,11 +735,11 @@ bool c_fits_writer::write(const std::string & filename, cv::InputArray image, en
   }
 
   // Still not sure if I should or not export this keyword
-  fits_write_key(fp, TSTRING, "ROWORDER", (void*) "BOTTOM-UP", "Row order standard", &_status);
+//  fits_write_key(fp, TSTRING, "ROWORDER", (void*) "BOTTOM-UP", "Row order standard", &_status);
 
-  // const char * bayer_str = colorid2fits(colorid);
-  const enum COLORID fits_colorid = (src.rows % 2 == 0) ? flip_bayer_vertical(colorid) : colorid;
-  const char * bayer_str = colorid2fits(fits_colorid);
+   const char * bayer_str = colorid2fits(colorid);
+//  const enum COLORID fits_colorid = (src.rows % 2 == 0) ? flip_bayer_vertical(colorid) : colorid;
+//  const char * bayer_str = colorid2fits(fits_colorid);
   if( bayer_str != nullptr ) {
     fits_write_key(fp, TSTRING, "BAYERPAT", (void*) bayer_str, "Bayer color pattern", &_status);
   }

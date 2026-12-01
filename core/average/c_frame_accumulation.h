@@ -441,4 +441,17 @@ protected:
 
 /////////////////////////////////////////////////////////////////////
 
+class c_canvas_drizzle
+{
+public:
+  bool add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap, const cv::Point & tl = cv::Point(0,0));
+  bool compute(cv::OutputArray avg, cv::OutputArray mask = cv::noArray(), double dscale = 1.0, int ddepth = -1) const;
+
+protected:
+  cv::Mat _accumulator;
+  cv::Mat _counter;
+  cv::Mat2f _rmap;
+};
+/////////////////////////////////////////////////////////////////////
+
 #endif /* __c_frame_stacking_h__ */

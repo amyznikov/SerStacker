@@ -95,37 +95,7 @@ bool c_weigthed_average::compute(cv::OutputArray avg, cv::OutputArray mask, doub
     return false;
   }
 
-  if( avg.fixedType() ) {
-    ddepth = avg.depth();
-  }
-  else if( ddepth < 0 ) {
-    ddepth = CV_32F;
-  }
-
-  if( avg.needed() ) {
-    if( ddepth < 0 ) {
-      ddepth = avg.fixedType() ? avg.depth() : acc.depth();
-    }
-    if( ddepth == acc.depth() && std::abs(dscale - 1) <= FLT_EPSILON ) {
-      acc.copyTo(avg);
-    }
-    else {
-      acc.convertTo(avg, ddepth, dscale);
-    }
-  }
-
-  if( mask.needed() ) {
-    if( accw.channels() == 1 || (mask.fixedType() && mask.channels() == accw.channels()) ) {
-      cv::compare(accw, 0, mask, cv::CMP_GT);
-    }
-    else {
-      cv::Mat1f w_max;
-      reduce_color_channels(accw, w_max, cv::REDUCE_MAX);
-      cv::compare(w_max, 0, mask, cv::CMP_GT);
-    }
-  }
-
-  return true;
+  return weighted_average_compute(acc, accw, avg, mask, dscale, ddepth);
 }
 
 

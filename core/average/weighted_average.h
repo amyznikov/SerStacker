@@ -14,5 +14,9 @@
 bool weighted_average_update(cv::InputArray _src_image, cv::InputArray _src_weights,
     cv::InputOutputArray _src_accumulator, cv::InputOutputArray _weights_accumulator);
 
+bool weighted_average_compute(cv::InputArray acc, cv::InputArray cntr,
+    cv::OutputArray avg, cv::OutputArray mask,
+    double dscale = 1.0, int ddepth = -1);
+
 
 #endif /* __weighted_average_h__ */

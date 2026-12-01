@@ -7,7 +7,7 @@
 #include "weighted_average.h"
 #include <core/proc/pixtype.h>
 #include <core/proc/run-loop.h>
-//#include <core/proc/reduce_channels.h>
+#include <core/proc/reduce_channels.h>
 //#include <core/ssprintf.h>
 #include <core/debug.h>
 
@@ -235,4 +235,41 @@ bool weighted_average_update(cv::InputArray _src_image, cv::InputArray _src_weig
 
   CF_ERROR("APP BUG: BAD _src_image.depth()=%d encountered", _src_image.depth());
   return false;
+}
+
+bool weighted_average_compute(cv::InputArray acc, cv::InputArray cntr,
+    cv::OutputArray avg, cv::OutputArray mask,
+    double dscale, int ddepth)
+{
+  if( avg.fixedType() ) {
+    ddepth = avg.depth();
+  }
+  else if( ddepth < 0 ) {
+    ddepth = CV_32F;
+  }
+
+  if( avg.needed() ) {
+    if( ddepth < 0 ) {
+      ddepth = avg.fixedType() ? avg.depth() : acc.depth();
+    }
+    if( ddepth == acc.depth() && std::abs(dscale - 1) <= FLT_EPSILON ) {
+      acc.copyTo(avg);
+    }
+    else {
+      acc.getMat().convertTo(avg, ddepth, dscale);
+    }
+  }
+
+  if( mask.needed() ) {
+    if( cntr.channels() == 1 || (mask.fixedType() && mask.channels() == cntr.channels()) ) {
+      cv::compare(cntr, 0, mask, cv::CMP_GT);
+    }
+    else {
+      cv::Mat1f w_max;
+      reduce_color_channels(cntr, w_max, cv::REDUCE_MAX);
+      cv::compare(w_max, 0, mask, cv::CMP_GT);
+    }
+  }
+
+  return true;
 }

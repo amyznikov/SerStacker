@@ -73,9 +73,7 @@ bool c_cfa_drizzle::add(cv::InputArray src, cv::InputArray weights)
   }
 
   const cv::Size src_size = src.size();
-
   cv::Size dst_size;
-
   switch (_scale) {
     case DRIZZLE_SCALE_10x:
       dst_size = src_size;

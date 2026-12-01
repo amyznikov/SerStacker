@@ -155,19 +155,24 @@ public:
     return _canvasSize;
   }
 
-  int accumulated_frames() const {
+  int accumulated_frames() const
+  {
     return _accumulated_frames;
   }
-  cv::Size accumulator_size() const {
+  cv::Size accumulator_size() const
+  {
     return _accumulator.size();
   }
-  const cv::Mat & accumulator() const {
+  const cv::Mat & accumulator() const
+  {
     return _accumulator;
   }
-  const cv::Mat & counter() const {
+  const cv::Mat & counter() const
+  {
     return _weights;
   }
-  const cv::Rect & last_bbox() const {
+  const cv::Rect & last_bbox() const
+  {
     return _last_bbox;
   }
 
@@ -441,16 +446,190 @@ protected:
 
 /////////////////////////////////////////////////////////////////////
 
+enum CANVAS_DRIZZLE_METHOD {
+  CANVAS_RGB_DRIZZLE, // using rgb_drizzle algo
+  CANVAS_CFA_DRIZZLE, // using cfa_drizzle algo
+  CANVAS_INTERPOLATE, // using weighted_average algo, require to remap src image before adding to acc
+};
+
+struct c_canvas_drizzle_options {
+  CANVAS_DRIZZLE_METHOD method = CANVAS_RGB_DRIZZLE;
+  DRIZZLE_SCALE scale = DRIZZLE_SCALE_10x;
+  COLORID colorid = COLORID_UNKNOWN;
+
+  struct rgb_drizzle_options {
+  } rgb_drizzle;
+
+  struct cfa_drizzle_options {
+  } cfa_drizzle;
+
+  struct interpolate_options {
+    cv::InterpolationFlags interpolation = cv::INTER_LINEAR;
+  } interpolate;
+};
+
 class c_canvas_drizzle
 {
 public:
-  bool add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap, const cv::Point & tl = cv::Point(0,0));
-  bool compute(cv::OutputArray avg, cv::OutputArray mask = cv::noArray(), double dscale = 1.0, int ddepth = -1) const;
+  typedef c_canvas_drizzle this_class;
+  typedef std::shared_ptr<this_class> ptr;
+
+  enum CFA_COLOR_ID {
+    CFA_B = 0,
+    CFA_G = 1,
+    CFA_R = 2,
+  };
+
+  static const int FRAME_MARGIN = 32;
+
+  c_canvas_drizzle() = default;
+
+  explicit c_canvas_drizzle(const c_canvas_drizzle_options & opts) :
+      _opts(opts)
+  {
+  }
+
+  void set_options(const c_canvas_drizzle_options & opts)
+  {
+    std::scoped_lock lock(_mtx);
+    if ( _opts.method != opts.method || _opts.scale != opts.scale || _opts.colorid != opts.colorid ) {
+      _accumulator.release();
+      _cntr.release();
+      _accumulated_frames = 0;
+      _last_bbox = cv::Rect();
+    }
+    _opts = opts;
+  }
+
+  const c_canvas_drizzle_options & options() const
+  {
+    return _opts;
+  }
+
+  void set_method(CANVAS_DRIZZLE_METHOD v)
+  {
+    if ( _opts.method != v ) {
+      clear();
+      _opts.method = v;
+    }
+  }
+
+  CANVAS_DRIZZLE_METHOD method() const
+  {
+    return _opts.method;
+  }
+
+  void set_scale(DRIZZLE_SCALE v)
+  {
+    if ( _opts.scale != v ) {
+      clear();
+      _opts.scale = v;
+    }
+  }
+
+  DRIZZLE_SCALE scale() const
+  {
+    return _opts.scale;
+  }
+
+  void set_colorid(COLORID v)
+  {
+    if ( _opts.colorid != v ) {
+      clear();
+      _opts.colorid = v;
+    }
+  }
+
+  COLORID colorid() const
+  {
+    return _opts.colorid;
+  }
+
+  void setCanvasSize(const cv::Size & v)
+  {
+    clear();
+    _canvasSize = v;
+  }
+
+  const cv::Size & canvasSize() const
+  {
+    return _canvasSize;
+  }
+
+  int accumulated_frames() const
+  {
+    return _accumulated_frames;
+  }
+
+  cv::Size accumulator_size() const
+  {
+    return _accumulator.size();
+  }
+
+  const cv::Mat & accumulator() const
+  {
+    return _accumulator;
+  }
+
+  const cv::Mat & counter() const
+  {
+    return _cntr;
+  }
+
+  const cv::Mat & get_accumulator() const
+  {
+    return _accumulator;
+  }
+
+  const cv::Mat & get_counter() const
+  {
+    return _cntr;
+  }
+
+  const cv::Rect & last_bbox() const
+  {
+    return _last_bbox;
+  }
+
+  bool add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap,
+      const cv::Point & tl = cv::Point(0, 0));
+
+  bool compute(cv::OutputArray avg, cv::OutputArray mask = cv::noArray(),
+      double dscale = 1.0, int ddepth = -1, const cv::Rect & rbbox = cv::Rect()) const;
+
+  void reset();
+  void clear();
+
+  static cv::Size computeCanvasSize(const cv::Size & inputFrameSize);
+
+  template<typename Fn>
+  inline auto synchronized(Fn && fn) const
+  {
+    std::scoped_lock lock(_mtx);
+    if constexpr ( std::is_void_v<std::invoke_result_t<Fn>> ) {
+      std::forward<Fn>(fn)();
+    }
+    else {
+      return std::forward<Fn>(fn)();
+    }
+  }
 
 protected:
+  bool validateInput(cv::InputArray _src, cv::InputArray _weights, cv::InputArray rmap,
+      int & out_requred_acc_channels, int & out_requred_cntr_channels) const;
+  void maintainCanvasBoundaries(cv::Rect & bbox, int margin);
+  static cv::Size scaleSize(const cv::Size & size, DRIZZLE_SCALE scale);
+  static bool generate_cfa_lut(COLORID colorid, int lut[2][2]);
+
+protected:
+  c_canvas_drizzle_options _opts;
+  mutable std::mutex _mtx;
+  int _cfa_lut[2][2] = {{0}};
   cv::Mat _accumulator;
-  cv::Mat _counter;
-  cv::Mat2f _rmap;
+  cv::Mat _cntr;
+  cv::Rect _last_bbox;
+  cv::Size _canvasSize;
+  int _accumulated_frames = 0;
 };
 /////////////////////////////////////////////////////////////////////
 

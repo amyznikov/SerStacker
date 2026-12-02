@@ -937,7 +937,6 @@ bool c_image_stacking_pipeline::create_reference_frame(const c_input_sequence::s
     if( true ) {
       // lock_guard lock(mutex());
 
-      CF_DEBUG("H");
       if( _frame_accumulation->accumulated_frames() < 1 ) {
         CF_ERROR("ERROR: No frames accumulated for reference frame");
         return false;
@@ -991,7 +990,7 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
   cv::Mat current_mask, current_binary_mask, current_weights;
   cv::Mat2f current_remap;
 
-#define DUMP_TRANS 1
+#define DUMP_TRANS 0
 #if DUMP_TRANS
   c_stdio_file fp;
 #endif

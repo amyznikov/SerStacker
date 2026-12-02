@@ -29,7 +29,7 @@ struct c_canvas_average_registration_options
   bool enable_star_registration = false;
   bool enable_ecc_registration = false;
 
-  cv::Size canvasSize;
+ //  cv::Size canvasSize;
   double eccUnsharpMaskSigma = 1;
   double eccUnsharpMaskAlpha = 0.9;
   double registration_scale = 0.5;
@@ -54,6 +54,7 @@ struct c_canvas_average_registration_options
 
 struct c_canvas_average_update_options
 {
+  c_canvas_drizzle_options drizzle;
   c_local_variance_map_options sharpness_measure;
   cv::InterpolationFlags interpolation = cv::INTER_LINEAR; // cv::INTER_LANCZOS4; //
 
@@ -148,7 +149,8 @@ protected:
   c_triangle_extractor _triangle_extractor;
   c_triangle_matcher _triangle_matcher;
   c_image_transform::sptr _image_transform;
-  c_canvas_average _average;
+  // c_canvas_average _average;
+  c_canvas_drizzle _drizzle;
 
   cv::Mat _current_image, _current_grayscale_image;
   cv::Mat _current_mask;

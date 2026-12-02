@@ -7,6 +7,7 @@
 #include "c_frame_accumulation.h"
 #include "rgb_drizzle.h"
 #include "cfa_drizzle.h"
+#include <core/settings/opencv_settings.h>
 #include <core/proc/pixtype.h>
 #include <core/proc/run-loop.h>
 #include <core/ssprintf.h>
@@ -18,6 +19,7 @@ const c_enum_member * members_of<CANVAS_DRIZZLE_METHOD>()
   static const c_enum_member members[] = {
       { CANVAS_RGB_DRIZZLE, "RGB_DRIZZLE", "" },
       { CANVAS_CFA_DRIZZLE, "CFA_DRIZZLE", "" },
+      { CANVAS_INTERPOLATE, "INTERPOLATE", "" },
       { CANVAS_RGB_DRIZZLE}
   };
   return members;
@@ -84,17 +86,87 @@ double c_canvas_drizzle::getAccScale(DRIZZLE_SCALE scale)
   return 0.0;
 }
 
-cv::Size c_canvas_drizzle::computeScaledSize(const cv::Size & size, double accScale)
+//cv::Size c_canvas_drizzle::computeScaledSize(const cv::Size & size, double accScale)
+//{
+//  return cv::Size(cvFloor(size.width * accScale + 1e-4),
+//      cvFloor(size.height * accScale + 1e-4));
+//}
+
+inline cv::Point c_canvas_drizzle::scalePoint(const cv::Point & p) const
 {
-  return cv::Size(cvFloor(size.width * accScale + 1e-4),
-      cvFloor(size.height * accScale + 1e-4));
+  switch (_opts.scale) {
+    case DRIZZLE_SCALE_10x:
+      return p;
+    case DRIZZLE_SCALE_15x:
+      return cv::Point(p.x * 3 / 2, p.y * 3 / 2);
+    case DRIZZLE_SCALE_20x:
+      return cv::Point(p.x * 2, p.y * 2);
+    case DRIZZLE_SCALE_30x:
+      return cv::Point(p.x * 3, p.y * 3);
+    case DRIZZLE_SCALE_40x:
+      return cv::Point(p.x * 4, p.y * 4);
+  }
+  return cv::Point();
 }
 
-cv::Size c_canvas_drizzle::computeCanvasSize(const cv::Size & srcFrameSize)
+inline cv::Size c_canvas_drizzle::scaleSize(const cv::Size & size) const
+{
+  switch (_opts.scale) {
+    case DRIZZLE_SCALE_10x:
+      return size;
+    case DRIZZLE_SCALE_15x:
+      return cv::Size(size.width * 3 / 2, size.height * 3 / 2);
+    case DRIZZLE_SCALE_20x:
+      return cv::Size(size.width * 2, size.height * 2);
+    case DRIZZLE_SCALE_30x:
+      return cv::Size(size.width * 3, size.height * 3);
+    case DRIZZLE_SCALE_40x:
+      return cv::Size(size.width * 4, size.height * 4);
+  }
+  return cv::Size();
+}
+
+inline cv::Rect c_canvas_drizzle::scaleRect(const cv::Rect & rc) const
+{
+  switch (_opts.scale) {
+    case DRIZZLE_SCALE_10x:
+      return rc;
+    case DRIZZLE_SCALE_15x:
+      return cv::Rect(rc.x * 3 / 2, rc.y * 3 / 2, rc.width * 3 / 2, rc.height * 3 / 2);
+    case DRIZZLE_SCALE_20x:
+      return cv::Rect(rc.x * 2, rc.y * 2, rc.width * 2, rc.height * 2);
+    case DRIZZLE_SCALE_30x:
+      return cv::Rect(rc.x * 3, rc.y * 3, rc.width * 3, rc.height * 3);
+    case DRIZZLE_SCALE_40x:
+      return cv::Rect(rc.x * 4, rc.y * 4, rc.width * 4, rc.height * 4);
+  }
+  return cv::Rect();
+}
+
+inline cv::Rect c_canvas_drizzle::unscaleRect(const cv::Rect & rc) const
+{
+  switch (_opts.scale) {
+    case DRIZZLE_SCALE_10x:
+      return rc;
+    case DRIZZLE_SCALE_15x:
+      return cv::Rect((rc.x * 2 + 1) / 3, (rc.y * 2 + 1) / 3, (rc.width * 2 + 1) / 3, (rc.height * 2 + 1) / 3);
+    case DRIZZLE_SCALE_20x:
+      return cv::Rect((rc.x + 1) / 2, (rc.y + 1) / 2, (rc.width + 1) / 2, (rc.height + 1) / 2);
+    case DRIZZLE_SCALE_30x:
+      return cv::Rect((rc.x + 2) / 3, (rc.y + 2) / 3, (rc.width + 2) / 3, (rc.height + 2) / 3);
+    case DRIZZLE_SCALE_40x:
+      return cv::Rect((rc.x + 3) / 4, (rc.y + 3) / 4, (rc.width + 3) / 4, (rc.height + 3) / 4);
+  }
+  return cv::Rect();
+}
+
+cv::Size c_canvas_drizzle::computeUnscaledCanvasSize(const cv::Size & srcFrameSize) const
 {
   const int W = srcFrameSize.width;
   const int H = srcFrameSize.height;
-  return cv::Size(W + 8 * FRAME_MARGIN, H + 8 * FRAME_MARGIN);
+  // return cv::Size(W + 8 * FRAME_MARGIN, H + 8 * FRAME_MARGIN);
+  return cv::Size(std::max(_opts.canvasSize.width, W + 8 * FRAME_MARGIN),
+      std::max(_opts.canvasSize.height, H + 8 * FRAME_MARGIN));
 }
 
 void c_canvas_drizzle::clear()
@@ -203,8 +275,7 @@ bool c_canvas_drizzle::validateInput(cv::InputArray _src, cv::InputArray _weight
     }
   }
 
-  const bool cfa_input_expected =
-      is_bayer_pattern(_colorid);
+  const bool cfa_input_expected = is_bayer_pattern(_colorid);
 
   switch (_opts.method) {
     case CANVAS_CFA_DRIZZLE:
@@ -245,22 +316,23 @@ bool c_canvas_drizzle::add(cv::InputArray _src, cv::InputArray _weights,
 {
   INSTRUMENT_REGION("");
 
+  const double accScale = getAccScale(_opts.scale);
+  if( accScale <= 0 ) {
+    CF_ERROR("c_canvas_drizzle: bad scale=%d specified", _opts.scale);
+    return false;
+  }
+
   int requiredAccChannels = 0, requiredCntrChannels = 0;
   if( !validateInput(_src, _weights, _rmap, requiredAccChannels, requiredCntrChannels) ) {
     CF_ERROR("c_canvas_drizzle: validateInput() fails");
     return false;
   }
 
-  const double accScale = getAccScale(_opts.scale);
-  if( accScale <= 0 ) {
-    return false;
-  }
-
   const cv::Size srcSize = _src.size();
-  const cv::Size gridSize = _rmap.empty() ? srcSize : _rmap.size();
-  const cv::Size scaledGridSize = computeScaledSize(gridSize, accScale);
-  if( scaledGridSize.empty() ) {
-    CF_ERROR("Invalid scaledGridSize (%dx%d)", scaledGridSize.width, scaledGridSize.height);
+  const cv::Size remapSize = _rmap.empty() ? srcSize : _rmap.size();
+  const cv::Size scaledRemapSize = scaleSize(remapSize);
+  if( scaledRemapSize.empty() ) {
+    CF_ERROR("Invalid scaledRemapSize (%dx%d)", scaledRemapSize.width, scaledRemapSize.height);
     return false;
   }
 
@@ -276,27 +348,24 @@ bool c_canvas_drizzle::add(cv::InputArray _src, cv::InputArray _weights,
         return false;
       }
 
-      const cv::Size computedCanvasSize = computeCanvasSize(srcSize);
-      const cv::Size unscaledCanvasSize(std::max(_canvasSize.width, computedCanvasSize.width),
-          std::max(_canvasSize.height, computedCanvasSize.height));
+      const cv::Size accSize = computeUnscaledCanvasSize(srcSize);
+      const cv::Size scaledAccSize = scaleSize(accSize);
+      const int target_x = scaledAccSize.width / 2 - scaledRemapSize.width / 2;
+      const int target_y = scaledAccSize.height / 2 - scaledRemapSize.height / 2;
 
-      const cv::Size scaledCanvas = computeScaledSize(unscaledCanvasSize, accScale);
-      const int target_x = scaledCanvas.width / 2 - scaledGridSize.width / 2;
-      const int target_y = scaledCanvas.height / 2 - scaledGridSize.height / 2;
-
-      const int acc_type = CV_MAKETYPE(CV_32F, requiredAccChannels);
-      const int cntr_type = CV_MAKETYPE(CV_32F, requiredCntrChannels);
-
-      if( _accumulator.size() != scaledCanvas || _accumulator.type() != acc_type ) {
-        _accumulator.create(scaledCanvas, acc_type);
-      }
-      if( _cntr.size() != scaledCanvas || _cntr.type() != cntr_type ) {
-        _cntr.create(scaledCanvas, cntr_type);
+      const int accType = CV_MAKETYPE(CV_32F, requiredAccChannels);
+      if( _accumulator.size() != scaledAccSize || _accumulator.type() != accType ) {
+        _accumulator.create(scaledAccSize, accType);
       }
       _accumulator.setTo(cv::Scalar::all(0));
+
+      const int cntrType = CV_MAKETYPE(CV_32F, requiredCntrChannels);
+      if( _cntr.size() != scaledAccSize || _cntr.type() != cntrType ) {
+        _cntr.create(scaledAccSize, cntrType);
+      }
       _cntr.setTo(cv::Scalar::all(0));
 
-      _last_bbox = cv::Rect(target_x, target_y, scaledGridSize.width, scaledGridSize.height);
+      _last_bbox = cv::Rect(target_x, target_y, scaledRemapSize.width, scaledRemapSize.height);
       accTopLeft = _last_bbox.tl();
     }
     else {
@@ -306,10 +375,8 @@ bool c_canvas_drizzle::add(cv::InputArray _src, cv::InputArray _weights,
         return false;
       }
 
-      const int scaled_tl_x = cvRound(tl.x * accScale);
-      const int scaled_tl_y = cvRound(tl.y * accScale);
-
-      cv::Rect dstRoi(scaled_tl_x, scaled_tl_y, scaledGridSize.width, scaledGridSize.height);
+      const cv::Point stl = scalePoint(tl);
+      cv::Rect dstRoi(stl.x, stl.y, scaledRemapSize.width, scaledRemapSize.height);
       maintainCanvasBoundaries(dstRoi, scaledMargin);
 
       const cv::Rect canvasRect(0, 0, _accumulator.cols, _accumulator.rows);
@@ -324,7 +391,15 @@ bool c_canvas_drizzle::add(cv::InputArray _src, cv::InputArray _weights,
     }
   }
 
+  //  CF_DEBUG("accTopLeft: x=%d y=%d", accTopLeft.x, accTopLeft.y);
+
   switch (_opts.method) {
+    case CANVAS_RGB_DRIZZLE:
+      if( !rgb_drizzle_accumulate(_src, _weights, _accumulator, _cntr, _rmap, accScale, accTopLeft) ) {
+        CF_ERROR("rgb_drizzle_accumulate() fails");
+        return false;
+      }
+      break;
     case CANVAS_CFA_DRIZZLE:
       if( !cfa_drizzle_accumulate(_src, _weights, _accumulator, _cntr, _rmap, _cfa_lut, accScale, accTopLeft) ) {
         CF_ERROR("cfa_drizzle_accumulate() fails");
@@ -332,12 +407,6 @@ bool c_canvas_drizzle::add(cv::InputArray _src, cv::InputArray _weights,
       }
       break;
 
-    case CANVAS_RGB_DRIZZLE:
-      if( !rgb_drizzle_accumulate(_src, _weights, _accumulator, _cntr, _rmap, accScale, accTopLeft) ) {
-        CF_ERROR("rgb_drizzle_accumulate() fails");
-        return false;
-      }
-      break;
     default:
       CF_ERROR("Unknown or unsupported CANVAS_DRIZZLE_METHOD=%d", _opts.method);
       return false;
@@ -393,7 +462,7 @@ bool c_canvas_drizzle::compute(cv::OutputArray avg, cv::OutputArray mask,
 }
 
 bool c_canvas_drizzle::get_reference_crop(cv::OutputArray ref_img, cv::OutputArray ref_mask,
-    double dscale, int ddepth) const
+    cv::Rect & outbbox, double dscale, int ddepth) const
 {
   INSTRUMENT_REGION("");
 
@@ -423,19 +492,19 @@ bool c_canvas_drizzle::get_reference_crop(cv::OutputArray ref_img, cv::OutputArr
 
   // Fast path: 1.0x scale needs no downscaling
   if ( local_scale == DRIZZLE_SCALE_10x ) {
+    outbbox = local_bbox;
     return compute(ref_img, ref_mask, dscale, ddepth, local_bbox);
   }
 
-  const double accScale = getAccScale(local_scale);
-  if ( accScale <= 0 ) {
-    return false;
-  }
-
-  const cv::Size unscaledSize(cvRound(local_bbox.width / accScale),
-      cvRound(local_bbox.height / accScale));
-  if ( unscaledSize.width <= 0 || unscaledSize.height <= 0 ) {
-    return false;
-  }
+//  const double accScale = getAccScale(local_scale);
+//  if ( accScale <= 0 ) {
+//    return false;
+//  }
+//  const cv::Size unscaledSize(cvRound(local_bbox.width / accScale),
+//      cvRound(local_bbox.height / accScale));
+//  if ( unscaledSize.width <= 0 || unscaledSize.height <= 0 ) {
+//    return false;
+//  }
 
   if ( ref_img.needed() && ddepth < 0 ) {
     ddepth = ref_img.fixedType() ? ref_img.depth() : CV_32F;
@@ -446,31 +515,36 @@ bool c_canvas_drizzle::get_reference_crop(cv::OutputArray ref_img, cv::OutputArr
   cv::OutputArray out_mask = ref_mask.needed() ? cv::OutputArray(hi_mask) : cv::OutputArray(cv::noArray());
 
   switch (local_method) {
-    case CANVAS_CFA_DRIZZLE:
-      if ( !cfa_drizzle_compute(local_accumulator, local_counter, out_img, out_mask, dscale, ddepth, local_bbox) ) {
-        CF_ERROR("cfa_drizzle_compute() fails");
-        return false;
-      }
-      break;
-
     case CANVAS_RGB_DRIZZLE:
       if ( !rgb_drizzle_compute(local_accumulator, local_counter, out_img, out_mask, dscale, ddepth, local_bbox) ) {
         CF_ERROR("rgb_drizzle_compute() fails");
         return false;
       }
       break;
-
+    case CANVAS_CFA_DRIZZLE:
+      if ( !cfa_drizzle_compute(local_accumulator, local_counter, out_img, out_mask, dscale, ddepth, local_bbox) ) {
+        CF_ERROR("cfa_drizzle_compute() fails");
+        return false;
+      }
+      break;
     default:
       CF_ERROR("Unknown or unsupported CANVAS_DRIZZLE_METHOD=%d", local_method);
       return false;
   }
 
+  outbbox = unscaleRect(local_bbox);
+
+//  outbbox.x = cvRound(local_bbox.x / accScale);
+//  outbbox.y = cvRound(local_bbox.y / accScale);
+//  outbbox.width = unscaledSize.width;
+//  outbbox.height = unscaledSize.height;
+
   if ( ref_img.needed() ) {
-    cv::resize(hi_img, ref_img, unscaledSize, 0, 0, cv::INTER_AREA);
+    cv::resize(hi_img, ref_img, outbbox.size(), 0, 0, cv::INTER_AREA);
   }
 
   if ( ref_mask.needed() ) {
-    cv::resize(hi_mask, ref_mask, unscaledSize, 0, 0, cv::INTER_NEAREST);
+    cv::resize(hi_mask, ref_mask, outbbox.size(), 0, 0, cv::INTER_NEAREST);
   }
 
   return true;
@@ -478,6 +552,7 @@ bool c_canvas_drizzle::get_reference_crop(cv::OutputArray ref_img, cv::OutputArr
 
 bool serialize_canvas_drizzle_options(c_config_setting section, bool save, c_canvas_drizzle_options & opts)
 {
+  SERIALIZE_OPTION(section, save, opts, canvasSize);
   SERIALIZE_OPTION(section, save, opts, method);
   SERIALIZE_OPTION(section, save, opts, scale);
   return true;

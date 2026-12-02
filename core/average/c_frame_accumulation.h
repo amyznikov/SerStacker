@@ -451,11 +451,12 @@ protected:
 enum CANVAS_DRIZZLE_METHOD {
   CANVAS_RGB_DRIZZLE, // using rgb_drizzle algo
   CANVAS_CFA_DRIZZLE, // using cfa_drizzle algo
-  // CANVAS_INTERPOLATE, // using weighted_average algo, require to remap src image before adding to acc
+  CANVAS_INTERPOLATE, // using weighted_average algo, require to remap src image before adding to acc
 };
 
 
 struct c_canvas_drizzle_options {
+  cv::Size canvasSize;
   CANVAS_DRIZZLE_METHOD method = CANVAS_RGB_DRIZZLE;
   DRIZZLE_SCALE scale = DRIZZLE_SCALE_10x;
 
@@ -465,10 +466,9 @@ struct c_canvas_drizzle_options {
   struct cfa_drizzle_options {
   } cfa_drizzle;
 
-  // FIXME LATER: implement CANVAS_INTERPOLATE LATER
-  //  struct interpolate_options {
-  //    cv::InterpolationFlags interpolation = cv::INTER_LINEAR;
-  //  } interpolate;
+  struct interpolate_options {
+    cv::InterpolationFlags interpolation = cv::INTER_LINEAR;
+  } interpolate;
 };
 
 template<class RootObjectType>
@@ -476,6 +476,7 @@ static inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_cont
     c_canvas_drizzle_options> & ctx)
 {
   using S = c_canvas_drizzle_options;
+  ctlbind(ctls, "Canvas size",  ctx(&S::canvasSize), "");
   ctlbind(ctls, "Method",  ctx(&S::method), "");
   ctlbind(ctls, "Scale",  ctx(&S::scale), "");
 }
@@ -571,16 +572,16 @@ public:
     return _opts.scale;
   }
 
-  void setCanvasSize(const cv::Size & v)
-  {
-    clear();
-    _canvasSize = v;
-  }
-
-  const cv::Size & canvasSize() const
-  {
-    return _canvasSize;
-  }
+//  void setCanvasSize(const cv::Size & v)
+//  {
+//    clear();
+//    _canvasSize = v;
+//  }
+//
+//  const cv::Size & canvasSize() const
+//  {
+//    return _canvasSize;
+//  }
 
   int accumulated_frames() const
   {
@@ -612,10 +613,10 @@ public:
     return _cntr;
   }
 
-  const cv::Rect & last_bbox() const
-  {
-    return _last_bbox;
-  }
+//  const cv::Rect & last_bbox() const
+//  {
+//    return _last_bbox;
+//  }
 
   bool add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap,
       const cv::Point & tl = cv::Point(0, 0));
@@ -623,13 +624,11 @@ public:
   bool compute(cv::OutputArray avg, cv::OutputArray mask = cv::noArray(),
       double dscale = 1.0, int ddepth = -1, const cv::Rect & rbbox = cv::Rect()) const;
 
-  bool get_reference_crop(cv::OutputArray ref_img, cv::OutputArray ref_mask = cv::noArray(),
-      double dscale = 1.0, int ddepth = -1) const;
+  bool get_reference_crop(cv::OutputArray ref_img, cv::OutputArray ref_mask,
+      cv::Rect & bbox, double dscale = 1.0, int ddepth = -1) const;
 
   void reset();
   void clear();
-
-  static cv::Size computeCanvasSize(const cv::Size & inputFrameSize);
 
   template<typename Fn>
   inline auto synchronized(Fn && fn) const
@@ -646,9 +645,18 @@ public:
 protected:
   bool validateInput(cv::InputArray _src, cv::InputArray _weights, cv::InputArray _rmap,
       int & out_required_acc_channels, int & out_required_cntr_channels) const;
+
+  cv::Size computeUnscaledCanvasSize(const cv::Size & inputFrameSize) const;
+
   void maintainCanvasBoundaries(cv::Rect & bbox, int margin);
+
+  cv::Point scalePoint(const cv::Point & p) const;
+  cv::Size scaleSize(const cv::Size & size) const;
+  cv::Rect scaleRect(const cv::Rect & rc) const;
+  cv::Rect unscaleRect(const cv::Rect & rc) const;
+
   static double getAccScale(DRIZZLE_SCALE scale);
-  static cv::Size computeScaledSize(const cv::Size & size, double accScale);
+
   static bool generate_cfa_lut(COLORID colorid, int lut[2][2]);
 
 protected:
@@ -658,7 +666,7 @@ protected:
   cv::Mat _accumulator;
   cv::Mat _cntr;
   cv::Rect _last_bbox;
-  cv::Size _canvasSize;
+  //cv::Size _canvasSize;
   int _accumulated_frames = 0;
   COLORID _colorid = COLORID_UNKNOWN;
 };

@@ -428,89 +428,142 @@ bool cfa_drizzle_accumulate(cv::InputArray cfa_image, cv::InputArray weights,
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////
 
-
-template<class _Tp, bool _NeedAvg, bool _NeedMask>
-static void _compute_cfa_drizzle_output_impl(const cv::Mat3f & acc, const cv::Mat3f & cntr,
+template<class _Tp, class _Tpm, int _MaskChannels>
+static void _cfa_drizzle_compute_core(const cv::Mat3f & acc, const cv::Mat3f & cntr,
     cv::OutputArray avg, cv::OutputArray mask, float scale)
 {
+  constexpr bool need_avg = !std::is_void_v<_Tp>;
+  constexpr bool need_mask = !std::is_void_v<_Tpm>;
   constexpr float eps = 1e-5f;
 
-  const cv::Size size = acc.size();
+  static_assert(!need_mask || std::is_same_v<_Tpm, uint8_t> || std::is_same_v<_Tpm, float>,
+      "Unsupported mask type: only uint8_t and float are supported");
+  static_assert(!need_mask || (_MaskChannels == 1 || _MaskChannels == 3),
+      "Unsupported mask channels: only 1 and 3 are supported");
 
-  cv::Mat dst_avg;
-  if constexpr ( _NeedAvg ) {
-    avg.create(size, CV_MAKETYPE(cv::DataType<_Tp>::depth, 3));
-    dst_avg = avg.getMat();
+  if constexpr ( !need_avg && !need_mask ) {
+    return;
   }
+  else {
+    const cv::Size size = acc.size();
 
-  cv::Mat1b dst_mask;
-  if constexpr ( _NeedMask ) {
-    mask.create(size, CV_8UC1);
-    dst_mask = mask.getMat();
-  }
+    cv::Mat dst_avg;
+    if constexpr ( need_avg ) {
+      avg.create(size, CV_MAKETYPE(cv::DataType<_Tp>::depth, 3));
+      dst_avg = avg.getMatRef();
+    }
 
-  const uint8_t * const acc_base = acc.ptr();
-  const size_t acc_stride = acc.step;
-  const uint8_t * const cntr_base = cntr.ptr();
-  const size_t cntr_stride = cntr.step;
+    cv::Mat dst_mask;
+    if constexpr ( need_mask ) {
+      mask.create(size, CV_MAKETYPE(cv::DataType<_Tpm>::depth, _MaskChannels));
+      dst_mask = mask.getMatRef();
+    }
 
-  uint8_t * const avg_base = _NeedAvg ? dst_avg.ptr() : nullptr;
-  const size_t avg_stride = _NeedAvg ? dst_avg.step : 0;
-  uint8_t * const msk_base = _NeedMask ? dst_mask.ptr() : nullptr;
-  const size_t msk_stride = _NeedMask ? dst_mask.step : 0;
+    const uint8_t * const acc_base = acc.ptr();
+    const size_t acc_stride = acc.step;
+    const uint8_t * const cntr_base = cntr.ptr();
+    const size_t cntr_stride = cntr.step;
 
-  parallel_for(0, size.height, [=](const auto & range) {
-    for ( int y = rbegin(range); y < rend(range); ++y ) {
-      const cv::Vec3f * const accp = (const cv::Vec3f *)(acc_base + y * acc_stride);
-      const cv::Vec3f * const cntrp = (const cv::Vec3f *)(cntr_base + y * cntr_stride);
-      cv::Vec<_Tp, 3> * __restrict avgp = _NeedAvg ? (cv::Vec<_Tp, 3> *)(avg_base + y * avg_stride) : nullptr;
-      uint8_t * __restrict mskp = _NeedMask ? (msk_base + y * msk_stride) : nullptr;
+    uint8_t * const avg_base = need_avg ? dst_avg.ptr() : nullptr;
+    const size_t avg_stride = need_avg ? dst_avg.step : 0;
+    uint8_t * const msk_base = need_mask ? dst_mask.ptr() : nullptr;
+    const size_t msk_stride = need_mask ? dst_mask.step : 0;
 
-      for ( int x = 0; x < size.width; ++x ) {
-        const cv::Vec3f c = cntrp[x];
+    parallel_for(0, size.height, [=](const auto & range) {
+      for ( int y = rbegin(range); y < rend(range); ++y ) {
+        const cv::Vec3f * const accp = (const cv::Vec3f *)(acc_base + y * acc_stride);
+        const cv::Vec3f * const cntrp = (const cv::Vec3f *)(cntr_base + y * cntr_stride);
+        cv::Vec<_Tp, 3> * __restrict avgp = need_avg ? (cv::Vec<_Tp, 3> *)(avg_base + y * avg_stride) : nullptr;
 
-        if constexpr ( _NeedMask ) {
-          mskp[x] = (c[0] > 0.0f || c[1] > 0.0f || c[2] > 0.0f) ? 255 : 0;
-        }
+        using MaskElem = std::conditional_t<_MaskChannels == 1, _Tpm, cv::Vec<_Tpm, 3>>;
+        MaskElem * __restrict mskp = need_mask ? (MaskElem *)(msk_base + y * msk_stride) : nullptr;
 
-        if constexpr ( _NeedAvg ) {
-          const cv::Vec3f a = accp[x];
-          avgp[x][0] = cv::saturate_cast<_Tp>(c[0] > eps ? (a[0] * scale / c[0]) : 0.0f);
-          avgp[x][1] = cv::saturate_cast<_Tp>(c[1] > eps ? (a[1] * scale / c[1]) : 0.0f);
-          avgp[x][2] = cv::saturate_cast<_Tp>(c[2] > eps ? (a[2] * scale / c[2]) : 0.0f);
+        for ( int x = 0; x < size.width; ++x ) {
+          const cv::Vec3f c = cntrp[x];
+
+          if constexpr ( need_mask ) {
+            if constexpr ( _MaskChannels == 1 ) {
+              if constexpr ( std::is_same_v<_Tpm, uint8_t> ) {
+                mskp[x] = (c[0] > 0.0f || c[1] > 0.0f || c[2] > 0.0f) ? 255 : 0;
+              }
+              else {
+                mskp[x] = c[0] + c[1] + c[2];
+              }
+            }
+            else { // _MaskChannels == 3
+              if constexpr ( std::is_same_v<_Tpm, uint8_t> ) {
+                mskp[x][0] = c[0] > 0.0f ? 255 : 0;
+                mskp[x][1] = c[1] > 0.0f ? 255 : 0;
+                mskp[x][2] = c[2] > 0.0f ? 255 : 0;
+              }
+              else {
+                mskp[x] = c;
+              }
+            }
+          }
+
+          if constexpr ( need_avg ) {
+            const cv::Vec3f a = accp[x];
+            avgp[x][0] = cv::saturate_cast<_Tp>(c[0] > eps ? (a[0] * scale / c[0]) : 0.0f);
+            avgp[x][1] = cv::saturate_cast<_Tp>(c[1] > eps ? (a[1] * scale / c[1]) : 0.0f);
+            avgp[x][2] = cv::saturate_cast<_Tp>(c[2] > eps ? (a[2] * scale / c[2]) : 0.0f);
+          }
         }
       }
-    }
-  });
+    });
+  }
 }
 
 template<class _Tp>
-static bool _cfa_drizzle_compute(const cv::Mat3f & acc, const cv::Mat3f & cntr,
-    cv::OutputArray avg, cv::OutputArray mask, float scale)
+static bool _cfa_drizzle_dispatch_mask(const cv::Mat3f & acc, const cv::Mat3f & cntr,
+    cv::OutputArray avg, cv::OutputArray mask, float scale, int mdepth, int mchannels)
 {
-  const bool need_avg = avg.needed();
-  const bool need_mask = mask.needed();
-
-  if ( need_avg && need_mask ) {
-    _compute_cfa_drizzle_output_impl<_Tp, true, true>(acc, cntr, avg, mask, scale);
-  }
-  else if ( need_avg ) {
-    _compute_cfa_drizzle_output_impl<_Tp, true, false>(acc, cntr, avg, mask, scale);
-  }
-  else if ( need_mask ) {
-    _compute_cfa_drizzle_output_impl<_Tp, false, true>(acc, cntr, avg, mask, scale);
+  if ( !mask.needed() ) {
+    if constexpr ( !std::is_void_v<_Tp> ) {
+      _cfa_drizzle_compute_core<_Tp, void, 1>(acc, cntr, avg, mask, scale);
+    }
+    return true;
   }
 
-  return true;
+  if ( mchannels == 1 ) {
+    switch ( mdepth ) {
+      case CV_8U:
+        _cfa_drizzle_compute_core<_Tp, uint8_t, 1>(acc, cntr, avg, mask, scale);
+        return true;
+      case CV_32F:
+        _cfa_drizzle_compute_core<_Tp, float, 1>(acc, cntr, avg, mask, scale);
+        return true;
+      default:
+        break;
+    }
+  }
+  else if ( mchannels == 3 ) {
+    switch ( mdepth ) {
+      case CV_8U:
+        _cfa_drizzle_compute_core<_Tp, uint8_t, 3>(acc, cntr, avg, mask, scale);
+        return true;
+      case CV_32F:
+        _cfa_drizzle_compute_core<_Tp, float, 3>(acc, cntr, avg, mask, scale);
+        return true;
+      default:
+        break;
+    }
+  }
+
+  CF_ERROR("Invalid mask depth=%d or channels=%d in cfa_drizzle_compute (expected CV_8U/CV_32F with 1 or 3 channels)",
+      mdepth, mchannels);
+  return false;
 }
-
 
 bool cfa_drizzle_compute(cv::InputArray _acc, cv::InputArray _cntr,
     cv::OutputArray avg, cv::OutputArray mask,
     double dscale, int ddepth,
     const cv::Rect & crop)
 {
-  if ( !avg.needed() && !mask.needed() ) {
+  const bool need_avg = avg.needed();
+  const bool need_mask = mask.needed();
+
+  if ( !need_avg && !need_mask ) {
     return true;
   }
 
@@ -528,6 +581,20 @@ bool cfa_drizzle_compute(cv::InputArray _acc, cv::InputArray _cntr,
   if ( _cntr.type() != CV_32FC3 ) {
     CF_ERROR("Bad cntr image type: must be CV_32FC3");
     return false;
+  }
+
+  int mdepth = CV_8U;
+  int mchannels = 1;
+  if ( need_mask ) {
+    if ( mask.fixedType() ) {
+      mdepth = mask.depth();
+      mchannels = mask.channels();
+    }
+    if ( (mdepth != CV_8U && mdepth != CV_32F) || (mchannels != 1 && mchannels != 3) ) {
+      CF_ERROR("Invalid mask depth=%d or channels=%d in cfa_drizzle_compute (expected CV_8U/CV_32F with 1 or 3 channels)",
+          mdepth, mchannels);
+      return false;
+    }
   }
 
   const cv::Rect full_rect(0, 0, _acc.cols(), _acc.rows());
@@ -548,8 +615,13 @@ bool cfa_drizzle_compute(cv::InputArray _acc, cv::InputArray _cntr,
   const cv::Mat3f acc = _acc.getMat()(roi);
   const cv::Mat3f cntr = _cntr.getMat()(roi);
 
-  CV_DISPATCH(ddepth, _cfa_drizzle_compute, acc, cntr, avg, mask, float(dscale));
+  if ( !need_avg ) {
+    return _cfa_drizzle_dispatch_mask<void>(acc, cntr, avg, mask, float(dscale), mdepth, mchannels);
+  }
+
+  CV_DISPATCH(ddepth, _cfa_drizzle_dispatch_mask, acc, cntr, avg, mask, float(dscale), mdepth, mchannels);
   CF_ERROR("APP BUG: BAD ddepth=%d encountered in cfa_drizzle_compute", ddepth);
 
   return false;
 }
+

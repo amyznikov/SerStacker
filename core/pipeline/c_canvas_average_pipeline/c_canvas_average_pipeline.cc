@@ -55,7 +55,7 @@ bool c_canvas_average_pipeline::serialize(c_config_setting settings, bool save)
 
   if( (section = SERIALIZE_GROUP(settings, save, "registration_options")) ) {
 
-    SERIALIZE_OPTION(section, save, _registration_options, canvasSize);
+    //SERIALIZE_OPTION(section, save, _registration_options, canvasSize);
     SERIALIZE_OPTION(section, save, _registration_options, eccUnsharpMaskSigma);
     SERIALIZE_OPTION(section, save, _registration_options, eccUnsharpMaskAlpha);
     SERIALIZE_OPTION(section, save, _registration_options, registration_scale);
@@ -102,6 +102,10 @@ bool c_canvas_average_pipeline::serialize(c_config_setting settings, bool save)
   if( (section = SERIALIZE_GROUP(settings, save, "average_options")) ) {
 
     SERIALIZE_OPTION(section, save, _average_options, interpolation);
+
+    if( auto group = SERIALIZE_GROUP(section, save, "drizzle") ) {
+      serialize_canvas_drizzle_options(group, save, _average_options.drizzle);
+    }
 
     if( auto group = SERIALIZE_GROUP(section, save, "sharpness_measure") ) {
       serialize_local_variance_map_options(group, save, _average_options.sharpness_measure);
@@ -176,11 +180,12 @@ static inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_cont
 
 
 template<class RootObjectType>
-static inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType, c_canvas_average_registration_options> & ctx)
+static inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType,
+    c_canvas_average_registration_options> & ctx)
 {
   using S = c_canvas_average_registration_options;
 
-  ctlbind(ctls, "canvasSize", ctx(&S::canvasSize), "");
+  //ctlbind(ctls, "canvasSize", ctx(&S::canvasSize), "");
   ctlbind(ctls, "eccUnsharpMaskSigma", ctx(&S::eccUnsharpMaskSigma), "");
   ctlbind(ctls, "eccUnsharpMaskAlpha", ctx(&S::eccUnsharpMaskAlpha), "");
 
@@ -222,9 +227,12 @@ static inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_cont
 }
 
 template<class RootObjectType>
-static inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType, c_canvas_average_update_options> & ctx)
+static inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType,
+    c_canvas_average_update_options> & ctx)
 {
   using S = c_canvas_average_update_options;
+
+  ctlbind(ctls, ctx(&S::drizzle));
 
   ctlbind_expandable_group(ctls, "Weighted average update", "");
     ctlbind(ctls, "interpolation", CTL_CONTEXT(ctx, interpolation));
@@ -401,7 +409,7 @@ bool c_canvas_average_pipeline::get_display_image(cv::OutputArray outputDisplayI
       // Canvas display
       const PIXEL_DEPTH ddepth = _output_options.default_display_type;
       const double dscale = (_output_options.display_scale == 0 && _input_bpp > 0) ? (1 << _input_bpp) : 1;
-      if( _average.compute(outputDisplayImage, outputDisplayMask, dscale, ddepth) ) {
+      if( _drizzle.compute(outputDisplayImage, outputDisplayMask, dscale, ddepth) ) {
         fOk = true;
       }
       break;
@@ -516,7 +524,7 @@ std::string c_canvas_average_pipeline::generate_output_file_name(const std::stri
 
 bool c_canvas_average_pipeline::initialize_pipeline()
 {
-  _average.clear();
+  _drizzle.clear();
   _current_image.release();
   _current_mask.release();
   _apodizationWindow.release();
@@ -571,7 +579,8 @@ bool c_canvas_average_pipeline::initialize_pipeline()
 //    }
 //  }
 
-  _average.setCanvasSize(_registration_options.canvasSize);
+  //_average.setCanvasSize(_registration_options.canvasSize);
+  _drizzle.set_options(_average_options.drizzle);
 
   const bool enable_registration =
       _registration_options.enable_phase_correlate ||
@@ -841,7 +850,7 @@ bool c_canvas_average_pipeline::process_current_frame()
   }
 
   if( _registration_options.enable_phase_correlate ) {
-    if( _average.accumulated_frames() < 1 ) {
+    if( _drizzle.accumulated_frames() < 1 ) {
       if( !_phase_correlate.setup(_current_image.size(), _registration_options.phase_correlate) ) {
         CF_ERROR("_phase_correlate.setup() fails");
         return false;
@@ -849,11 +858,11 @@ bool c_canvas_average_pipeline::process_current_frame()
     }
   }
 
-  if( !enable_registration || _average.accumulated_frames() < 1 ) {
+  if( !enable_registration || _drizzle.accumulated_frames() < 1 ) {
     // Very first frame or no registration requested
     INSTRUMENT_REGION("initialize_accumulator");
 
-    if( !_average.add(_current_image, current_weights) ) {
+    if( !_drizzle.add(_current_image, current_weights, cv::noArray()) ) {
       CF_ERROR("average_add() fails");
       return false;
     }
@@ -867,8 +876,9 @@ bool c_canvas_average_pipeline::process_current_frame()
     cv::Mat remapped_current_image, remapped_current_weights;
     cv::Rect commonCurrentROI, commonReferenceROI;
     cv::Mat2f rmap;
+    cv::Rect accbox;
 
-    if ( !_average.compute(reference_image, reference_binary_mask, 1, -1, _average.last_bbox())) {
+    if ( !_drizzle.get_reference_crop(reference_image, reference_binary_mask, accbox)) {
       CF_ERROR("_average.compute() fails");
       return !canceled();
     }
@@ -1153,7 +1163,7 @@ bool c_canvas_average_pipeline::process_current_frame()
     if( _registration_options.enable_ecc_registration ) {
       INSTRUMENT_REGION("ecc_registration");
 
-      if ( _average.accumulated_frames() > 50 ) {
+      if ( _drizzle.accumulated_frames() > 50 ) {
         const double sigma = _registration_options.eccUnsharpMaskSigma;
         const double alpha = _registration_options.eccUnsharpMaskAlpha;
         if ( sigma > 0 && alpha > 0 && alpha < 1 ) {
@@ -1200,7 +1210,7 @@ bool c_canvas_average_pipeline::process_current_frame()
       }
     }
 
-    const cv::Rect rbox = _average.last_bbox();
+    const cv::Rect rbox = accbox;
     const cv::Rect newReferenceBBox = computeReferenceBBox(_image_transform, _current_image.size());
 
     CF_DEBUG("[F %d] rbox: {x=%d y=%d w=%d h=%d}", _input_sequence->current_pos() - 1,
@@ -1227,19 +1237,19 @@ bool c_canvas_average_pipeline::process_current_frame()
     _image_transform->set_Cr(newCr);
     _image_transform->create_remap(newCanvasBox.size(), rmap);
 
-    remapCurrentFrame(_current_image,
-        current_weights,
-        rmap,
-        _average.last_bbox(),
-        newCanvasBox,
-        remapped_current_image,
-        remapped_current_weights,
-        &commonCurrentROI,
-        &commonReferenceROI,
-        _average_options.interpolation);
-
     if( _average_options.applyPhotometrcAlignment ) {
       if( _average_options.includeBrightness || _average_options.includeContrast ) {
+
+        remapCurrentFrame(_current_image,
+            current_weights,
+            rmap,
+            accbox,
+            newCanvasBox,
+            remapped_current_image,
+            remapped_current_weights,
+            &commonCurrentROI,
+            &commonReferenceROI,
+            _average_options.interpolation);
 
         cv::Scalar brightness, contrast;
 
@@ -1266,34 +1276,21 @@ bool c_canvas_average_pipeline::process_current_frame()
       }
     }
 
-    if( !_average.add(remapped_current_image, remapped_current_weights, newCanvasBox.tl()) ) {
+//    if( !_drizzle.add(remapped_current_image, remapped_current_weights,cv::noArray(), newCanvasBox.tl()) ) {
+//      CF_ERROR("average_add() fails");
+//      return false;
+//    }
+
+    if( !_drizzle.add(_current_image, current_weights, rmap, newCanvasBox.tl()) ) {
       CF_ERROR("average_add() fails");
       return false;
     }
-
-    if ( false ) {
-      // Temporary debug for canvas alignment
-
-      cv::Mat3f display = cv::Mat3f::zeros(_average.accumulator_size());
-      remapped_current_image.copyTo(display(newCanvasBox));
-
-      save_image(display,
-          ssprintf("/home/projects/temp/TE/TE.%03d.rmp.fits",
-              _input_sequence->current_pos()-1));
-
-      //      _average.compute(display, cv::noArray());
-      //
-      //      save_image(display,
-      //          ssprintf("/home/projects/temp/TE/TE.%03d.avg.fits",
-      //              _input_sequence->current_pos()-1));
-    }
-
   }
 
   if ( false) {
     // Temporary debug for canvas alignment
-    cv::Mat3f display = cv::Mat3f::zeros(_average.accumulator_size());
-    _average.compute(display, cv::noArray());
+    cv::Mat3f display = cv::Mat3f::zeros(_drizzle.accumulator_size());
+    _drizzle.compute(display, cv::noArray());
     save_image(display,
         ssprintf("/home/projects/temp/TE/TE.%03d.avg.fits",
             _input_sequence->current_pos()-1));
@@ -1375,11 +1372,11 @@ void c_canvas_average_pipeline::compute_weights(const cv::Mat & src, const cv::M
 
 bool c_canvas_average_pipeline::save_averaged_image()
 {
-  if( _average.accumulated_frames() > 0 ) {
+  if( _drizzle.accumulated_frames() > 0 ) {
     cv::Mat avg;
     cv::Mat1f msk;
 
-    if ( !_average.compute(avg, msk) ) {
+    if ( !_drizzle.compute(avg, msk) ) {
       CF_ERROR("_average.compute() fails");
     }
 
@@ -1399,12 +1396,12 @@ bool c_canvas_average_pipeline::save_averaged_image()
 
 bool c_canvas_average_pipeline::flush_substack_frame()
 {
-  if( _average.accumulated_frames() > 0 ) {
+  if( _drizzle.accumulated_frames() > 0 ) {
 
     cv::Mat avg;
     cv::Mat1f msk;
 
-    if( !_average.compute(avg, msk) ) {
+    if( !_drizzle.compute(avg, msk) ) {
       CF_ERROR("_average.compute() fails for output image");
     }
 
@@ -1432,7 +1429,7 @@ bool c_canvas_average_pipeline::flush_substack_frame()
       }
 
       // Accumulator must be reset every substack_frames.
-      _average.reset();
+      _drizzle.reset();
     }
   }
 
@@ -1443,7 +1440,7 @@ bool c_canvas_average_pipeline::flush_substack_frame()
 bool c_canvas_average_pipeline::save_substack_frame()
 {
   if( _output_options.save_substacks && _output_options.substack_frames > 0 ) {
-    if( _average.accumulated_frames() > _output_options.substack_frames ) {
+    if( _drizzle.accumulated_frames() > _output_options.substack_frames ) {
       return flush_substack_frame();
     }
   }
@@ -1483,12 +1480,12 @@ bool c_canvas_average_pipeline::write_input_video(cv::InputArray image, cv::Inpu
 
 bool c_canvas_average_pipeline::write_progress_video()
 {
-  if( _output_options.save_progress_video && _average.accumulated_frames() > 0 ) {
+  if( _output_options.save_progress_video && _drizzle.accumulated_frames() > 0 ) {
 
     cv::Mat avg;
     cv::Mat1f msk;
 
-    if( !_average.compute(avg, msk) ) {
+    if( !_drizzle.compute(avg, msk) ) {
       CF_ERROR("_average.compute() fails for output image");
     }
 

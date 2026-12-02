@@ -30,6 +30,7 @@ bool c_rgb_drizzle::add(cv::InputArray src, cv::InputArray mask)
   const int msk_channels = mask.empty() ? 1 : mask.channels();
 
   cv::Size dst_size;
+  double accScale = 1.0;
 
   switch (_scale) {
     case DRIZZLE_SCALE_10x:
@@ -38,18 +39,22 @@ bool c_rgb_drizzle::add(cv::InputArray src, cv::InputArray mask)
     case DRIZZLE_SCALE_15x:
       dst_size.width = src_size.width * 3 / 2;
       dst_size.height = src_size.height * 3 / 2;
+      accScale = 1.5;
       break;
     case DRIZZLE_SCALE_20x:
       dst_size.width = src_size.width * 2;
       dst_size.height = src_size.height * 2;
+      accScale = 2;
       break;
     case DRIZZLE_SCALE_30x:
       dst_size.width = src_size.width * 3;
       dst_size.height = src_size.height * 3;
+      accScale = 3;
       break;
     case DRIZZLE_SCALE_40x:
       dst_size.width = src_size.width * 4;
       dst_size.height = src_size.height * 4;
+      accScale = 4;
       break;
 
     default:
@@ -74,7 +79,7 @@ bool c_rgb_drizzle::add(cv::InputArray src, cv::InputArray mask)
     }
   }
 
-  if( !rgb_drizzle_accumulate(src, mask, _accumulator, _counter, _rmap) ) {
+  if( !rgb_drizzle_accumulate(src, mask, _accumulator, _counter, _rmap, accScale) ) {
     CF_ERROR("cfa_accumulate() fails");
     return false;
   }

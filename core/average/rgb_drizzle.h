@@ -12,11 +12,16 @@
 #include <opencv2/opencv.hpp>
 
 bool rgb_drizzle_accumulate(cv::InputArray src, cv::InputArray weights,
-    cv::InputOutputArray acc, cv::InputOutputArray cntr,
-    const cv::Mat2f & rmap);
+    cv::InputOutputArray acc, cv::InputOutputArray cntr, cv::InputArray rmap,
+    double accScale = 1.0, // ratio of acc pixel size / src pixel size
+    const cv::Point & accTopleft = cv::Point(0, 0));
 
 bool rgb_drizzle_compute(cv::InputArray acc, cv::InputArray cntr,
     cv::OutputArray avg, cv::OutputArray mask,
-    double dscale = 1.0, int ddepth = -1);
+    double dscale = 1.0, int ddepth = -1,
+    const cv::Rect & crop = cv::Rect());
+
+
+
 
 #endif /* __rgb_drizzle_h__ */

@@ -10,6 +10,7 @@
 
 #include <opencv2/opencv.hpp>
 #include <core/io/debayer.h>
+#include <core/ctrlbind/ctrlbind.h>
 
 class c_frame_accumulation
 {
@@ -446,16 +447,17 @@ protected:
 
 /////////////////////////////////////////////////////////////////////
 
+// FIXME: select automatically based on COLORID
 enum CANVAS_DRIZZLE_METHOD {
   CANVAS_RGB_DRIZZLE, // using rgb_drizzle algo
   CANVAS_CFA_DRIZZLE, // using cfa_drizzle algo
-  CANVAS_INTERPOLATE, // using weighted_average algo, require to remap src image before adding to acc
+  // CANVAS_INTERPOLATE, // using weighted_average algo, require to remap src image before adding to acc
 };
+
 
 struct c_canvas_drizzle_options {
   CANVAS_DRIZZLE_METHOD method = CANVAS_RGB_DRIZZLE;
   DRIZZLE_SCALE scale = DRIZZLE_SCALE_10x;
-  COLORID colorid = COLORID_UNKNOWN;
 
   struct rgb_drizzle_options {
   } rgb_drizzle;
@@ -463,10 +465,34 @@ struct c_canvas_drizzle_options {
   struct cfa_drizzle_options {
   } cfa_drizzle;
 
-  struct interpolate_options {
-    cv::InterpolationFlags interpolation = cv::INTER_LINEAR;
-  } interpolate;
+  // FIXME LATER: implement CANVAS_INTERPOLATE LATER
+  //  struct interpolate_options {
+  //    cv::InterpolationFlags interpolation = cv::INTER_LINEAR;
+  //  } interpolate;
 };
+
+template<class RootObjectType>
+static inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType,
+    c_canvas_drizzle_options> & ctx)
+{
+  using S = c_canvas_drizzle_options;
+  ctlbind(ctls, "Method",  ctx(&S::method), "");
+  ctlbind(ctls, "Scale",  ctx(&S::scale), "");
+}
+
+bool serialize_canvas_drizzle_options(c_config_setting section, bool save,
+    c_canvas_drizzle_options & opts);
+
+inline bool save_settings(c_config_setting section, const c_canvas_drizzle_options & opts)
+{
+  return serialize_canvas_drizzle_options(section, true,
+      const_cast<c_canvas_drizzle_options& >(opts));
+}
+
+inline bool load_settings(c_config_setting section, c_canvas_drizzle_options * opts)
+{
+  return serialize_canvas_drizzle_options(section, false, *opts);
+}
 
 class c_canvas_drizzle
 {
@@ -492,7 +518,7 @@ public:
   void set_options(const c_canvas_drizzle_options & opts)
   {
     std::scoped_lock lock(_mtx);
-    if ( _opts.method != opts.method || _opts.scale != opts.scale || _opts.colorid != opts.colorid ) {
+    if ( _opts.method != opts.method || _opts.scale != opts.scale ) {
       _accumulator.release();
       _cntr.release();
       _accumulated_frames = 0;
@@ -504,6 +530,19 @@ public:
   const c_canvas_drizzle_options & options() const
   {
     return _opts;
+  }
+
+  void set_colorid(COLORID v)
+  {
+    if ( _colorid != v ) {
+      clear();
+      _colorid = v;
+    }
+  }
+
+  COLORID colorid() const
+  {
+    return _colorid;
   }
 
   void set_method(CANVAS_DRIZZLE_METHOD v)
@@ -530,19 +569,6 @@ public:
   DRIZZLE_SCALE scale() const
   {
     return _opts.scale;
-  }
-
-  void set_colorid(COLORID v)
-  {
-    if ( _opts.colorid != v ) {
-      clear();
-      _opts.colorid = v;
-    }
-  }
-
-  COLORID colorid() const
-  {
-    return _opts.colorid;
   }
 
   void setCanvasSize(const cv::Size & v)
@@ -597,6 +623,9 @@ public:
   bool compute(cv::OutputArray avg, cv::OutputArray mask = cv::noArray(),
       double dscale = 1.0, int ddepth = -1, const cv::Rect & rbbox = cv::Rect()) const;
 
+  bool get_reference_crop(cv::OutputArray ref_img, cv::OutputArray ref_mask = cv::noArray(),
+      double dscale = 1.0, int ddepth = -1) const;
+
   void reset();
   void clear();
 
@@ -615,10 +644,11 @@ public:
   }
 
 protected:
-  bool validateInput(cv::InputArray _src, cv::InputArray _weights, cv::InputArray rmap,
-      int & out_requred_acc_channels, int & out_requred_cntr_channels) const;
+  bool validateInput(cv::InputArray _src, cv::InputArray _weights, cv::InputArray _rmap,
+      int & out_required_acc_channels, int & out_required_cntr_channels) const;
   void maintainCanvasBoundaries(cv::Rect & bbox, int margin);
-  static cv::Size scaleSize(const cv::Size & size, DRIZZLE_SCALE scale);
+  static double getAccScale(DRIZZLE_SCALE scale);
+  static cv::Size computeScaledSize(const cv::Size & size, double accScale);
   static bool generate_cfa_lut(COLORID colorid, int lut[2][2]);
 
 protected:
@@ -630,6 +660,7 @@ protected:
   cv::Rect _last_bbox;
   cv::Size _canvasSize;
   int _accumulated_frames = 0;
+  COLORID _colorid = COLORID_UNKNOWN;
 };
 /////////////////////////////////////////////////////////////////////
 

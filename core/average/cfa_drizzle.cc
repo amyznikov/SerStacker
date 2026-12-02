@@ -7,7 +7,6 @@
 #include "cfa_drizzle.h"
 #include <core/proc/pixtype.h>
 #include <core/proc/run-loop.h>
-//#include <core/ssprintf.h>
 #include <core/debug.h>
 
 #ifndef ALWAYS_INLINE
@@ -31,19 +30,19 @@ struct XTap {
   float wx2;
 };
 
-static void generate_xtabs(const cv::Size & srcSize, const cv::Size & dstSize, std::vector<XTap> & xtabs,
-    int & out_x_begin, int & out_x_end)
+static void generate_xtabs(const int grid_width, const int dst_width, const float step_x,
+    std::vector<XTap> & xtabs, int & out_x_begin, int & out_x_end)
 {
   int x_begin = 0;
-  int x_end = dstSize.width;
+  int x_end = dst_width;
 
-  const int max_x = srcSize.width - 1;
-  const float scale_x = float(srcSize.width) / float(dstSize.width);
+  const int max_x = grid_width - 1;
+  const float offset_x = 0.5f * step_x - 0.5f;
 
-  xtabs.resize(dstSize.width);
+  xtabs.resize(dst_width);
 
-  for ( int x = 0; x < dstSize.width; ++x ) {
-    const float fx = (float(x) + 0.5f) * scale_x - 0.5f;
+  for ( int x = 0; x < dst_width; ++x ) {
+    const float fx = float(x) * step_x + offset_x;
     const int xc = cvFloor(fx + 0.5f);
     const float dx = fx - xc; // [-0.5, 0.5]
 
@@ -138,11 +137,12 @@ void accumulate_cfa_pixel(float px, float py,
 } // namespace
 
 template<class _Tp, class _Tpw>
-static bool _cfa_accumulate_core(cv::InputArray _cfa_image,
+static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weights,
     cv::InputOutputArray _acc, cv::InputOutputArray _cntr,
-    const cv::Mat2f & rmap,
+    cv::InputArray _rmap,
     const int cfa_lookup[2][2],
-    cv::InputArray weights)
+    float accScale, // ratio of acc pixel size / src pixel size
+    const cv::Point & accTopLeft)
 {
   constexpr bool has_weights = !std::is_void_v<_Tpw>;
 
@@ -151,9 +151,13 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image,
     return false;
   }
 
-  if ( !rmap.empty() && rmap.size() != _cfa_image.size() ) {
-    CF_ERROR("Bad rmap size: %dx%d. Must be %dx%d", rmap.cols, rmap.rows,
-        _cfa_image.cols(), _cfa_image.rows());
+  if ( _acc.empty() || _cntr.empty() ) {
+    CF_ERROR("Bad _acc or _cntr: not initialized");
+    return false;
+  }
+
+  if ( accScale < 1.0f ) {
+    CF_ERROR("Downscaling is not supported in 2x2 CFA drizzle (accScale=%f < 1.0)", accScale);
     return false;
   }
 
@@ -164,6 +168,24 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image,
           _cfa_image.cols(), _cfa_image.rows());
       return false;
     }
+  }
+
+  // Grid size in 1:1 unscaled coordinates (defined by rmap if present, otherwise by cfa_image)
+  const cv::Mat2f rmap = _rmap.empty() ? cv::Mat2f() : _rmap.getMat();
+  const cv::Size gridSize = rmap.empty() ? _cfa_image.size() : rmap.size();
+  const cv::Size dstSize(cvFloor(gridSize.width * accScale + 1e-4f),
+      cvFloor(gridSize.height * accScale + 1e-4f));
+  if ( dstSize.width <= 0 || dstSize.height <= 0 ) {
+    CF_ERROR("Invalid scaled dstSize (%dx%d)", dstSize.width, dstSize.height);
+    return false;
+  }
+
+  const cv::Rect dstRect(accTopLeft.x, accTopLeft.y, dstSize.width, dstSize.height);
+  const cv::Rect accRect(0, 0, _acc.cols(), _acc.rows());
+  const cv::Rect validRect = dstRect & accRect;
+  if ( validRect.empty() ) {
+    // Completely outside accumulator boundaries - nothing to accumulate
+    return true;
   }
 
   const cv::Mat_<_Tp> cfa_image = _cfa_image.getMat();
@@ -185,39 +207,36 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image,
   const uint8_t * const __restrict rmap_base = rmap.empty() ? nullptr : rmap.ptr();
   const size_t rmap_stride = rmap.empty() ? 0 : rmap.step;
 
-  const cv::Size srcSize = cfa_image.size();
-  const cv::Size dstSize = acc.size();
   const int cfa_rows = cfa_image.rows;
   const int cfa_cols = cfa_image.cols;
-  const int acc_rows = acc.rows;
-  const int acc_cols = acc.cols;
+  const int grid_rows = gridSize.height;
+  const int grid_cols = gridSize.width;
 
-  const float step_x = float(cfa_cols) / float(acc_cols);
-  const float step_y = float(cfa_rows) / float(acc_rows);
+  const float step_x = 1.0f / accScale;
+  const float step_y = 1.0f / accScale;
 
-  // Ensure 1 pixel of the sensor array covers no more than 2x2 pixels of the CFA
-  if ( step_x > 1.0f || step_y > 1.0f ) {
-    CF_ERROR("Downscaling is not supported in 2x2 CFA drizzle (step_x=%f, step_y=%f)", step_x, step_y);
-    return false;
-  }
-
-  // Quadratic B-spline interpolation
+  // Quadratic B-spline interpolation tables over full dstSize, sliced to validRect
   std::vector<XTap> xtabs;
-  int x_begin = 0, x_end = dstSize.width;
+  int raw_x_begin = 0, raw_x_end = dstSize.width;
   if ( rmap_base ) {
-    generate_xtabs(srcSize, dstSize, xtabs, x_begin, x_end);
+    generate_xtabs(grid_cols, dstSize.width, step_x, xtabs, raw_x_begin, raw_x_end);
   }
+
+  // Offset of validRect inside dstRect (in scaled accumulator pixels)
+  const int local_x0 = validRect.x - accTopLeft.x;
+  const int local_x1 = local_x0 + validRect.width;
+  const int x_begin = std::clamp(raw_x_begin, local_x0, local_x1);
+  const int x_end = std::clamp(raw_x_end, local_x0, local_x1);
 
   const XTap * const __restrict xtabs_ptr = xtabs.data();
 
-  parallel_for(0, acc_rows, [=](const auto & range) {
+  parallel_for(validRect.y, validRect.y + validRect.height, [=](const auto & range) {
 
     const int cfa_lut[2][2] = {
         { cfa_lookup[0][0], cfa_lookup[0][1] },
         { cfa_lookup[1][0], cfa_lookup[1][1] }
     };
 
-    // Hardcoded pixfrac = 1 / scale = min(step_x, step_y)
     const float half_drop = 0.5f * std::min(step_x, step_y);
     const float half_acc_x = 0.5f * step_x;
     const float half_acc_y = 0.5f * step_y;
@@ -225,32 +244,34 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image,
     const float offset_y = 0.5f * step_y - 0.5f;
     const int xbeg = x_begin;
     const int xend = x_end;
-    const int max_x = cfa_cols - 1;
-    const int max_y = cfa_rows - 1;
+    const int max_gx = grid_cols - 1;
+    const int max_gy = grid_rows - 1;
 
-    for ( int y = rbegin(range); y < rend(range); ++y ) {
-      cv::Vec3f * __restrict accp = (cv::Vec3f *)(acc_base + y * acc_stride);
-      cv::Vec3f * __restrict cntrp = (cv::Vec3f *)(cntr_base + y * cntr_stride);
-      const float rmap_y = y * step_y + offset_y;
+    for ( int acc_y = rbegin(range); acc_y < rend(range); ++acc_y ) {
+      const int ly = acc_y - accTopLeft.y;
+      const float rmap_y = ly * step_y + offset_y;
+
+      cv::Vec3f * __restrict accp = (cv::Vec3f *)(acc_base + acc_y * acc_stride) + validRect.x;
+      cv::Vec3f * __restrict cntrp = (cv::Vec3f *)(cntr_base + acc_y * cntr_stride) + validRect.x;
 
       if ( !rmap_base ) { // no remap
-        for ( int x = 0; x < acc_cols; ++x ) {
-          const float rmap_x = x * step_x + offset_x;
+        for ( int lx = local_x0; lx < local_x1; ++lx, ++accp, ++cntrp ) {
+          const float rmap_x = lx * step_x + offset_x;
           accumulate_cfa_pixel<_Tp, _Tpw>(rmap_x, rmap_y, cfa_cols, cfa_rows,
               half_drop, half_acc_x, half_acc_y,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,
               cfa_lut,
-              accp[x], cntrp[x]);
+              *accp, *cntrp);
         }
       }
-      else { // Quadratic B-spline interpolation
+      else { // Quadratic B-spline interpolation on rmap grid
         const int yc = cvFloor(rmap_y + 0.5f);
         const float dy = rmap_y - yc; // [-0.5, 0.5]
 
-        const int y0 = std::max(0, std::min(yc - 1, max_y));
-        const int y1 = std::max(0, std::min(yc, max_y));
-        const int y2 = std::max(0, std::min(yc + 1, max_y));
+        const int y0 = std::max(0, std::min(yc - 1, max_gy));
+        const int y1 = std::max(0, std::min(yc, max_gy));
+        const int y2 = std::max(0, std::min(yc + 1, max_gy));
 
         const cv::Vec2f * __restrict rmp0 = (const cv::Vec2f *)(rmap_base + y0 * rmap_stride);
         const cv::Vec2f * __restrict rmp1 = (const cv::Vec2f *)(rmap_base + y1 * rmap_stride);
@@ -261,11 +282,11 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image,
         const float wy2 = 0.5f * (0.5f + dy) * (0.5f + dy);
 
         // Left edge with bounds checking
-        for ( int x = 0; x < xbeg; ++x ) {
-          const XTap & t = xtabs_ptr[x];
-          const int x0 = std::max(0, std::min(t.x0, max_x));
-          const int x1 = std::max(0, std::min(t.x0 + 1, max_x));
-          const int x2 = std::max(0, std::min(t.x0 + 2, max_x));
+        for ( int lx = local_x0; lx < xbeg; ++lx, ++accp, ++cntrp ) {
+          const XTap & t = xtabs_ptr[lx];
+          const int x0 = std::max(0, std::min(t.x0, max_gx));
+          const int x1 = std::max(0, std::min(t.x0 + 1, max_gx));
+          const int x2 = std::max(0, std::min(t.x0 + 2, max_gx));
 
           const cv::Vec2f v0 = rmp0[x0] * t.wx0 + rmp0[x1] * t.wx1 + rmp0[x2] * t.wx2;
           const cv::Vec2f v1 = rmp1[x0] * t.wx0 + rmp1[x1] * t.wx1 + rmp1[x2] * t.wx2;
@@ -277,12 +298,12 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,
               cfa_lut,
-              accp[x], cntrp[x]);
+              *accp, *cntrp);
         }
 
         // Central zone with no branching, sequential memory access
-        for ( int x = xbeg; x < xend; ++x ) {
-          const XTap & t = xtabs_ptr[x];
+        for ( int lx = xbeg; lx < xend; ++lx, ++accp, ++cntrp ) {
+          const XTap & t = xtabs_ptr[lx];
           const cv::Vec2f * __restrict p0 = rmp0 + t.x0;
           const cv::Vec2f * __restrict p1 = rmp1 + t.x0;
           const cv::Vec2f * __restrict p2 = rmp2 + t.x0;
@@ -297,15 +318,15 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,
               cfa_lut,
-              accp[x], cntrp[x]);
+              *accp, *cntrp);
         }
 
         // Right edge with bounds checking
-        for ( int x = xend; x < acc_cols; ++x ) {
-          const XTap & t = xtabs_ptr[x];
-          const int x0 = std::max(0, std::min(t.x0, max_x));
-          const int x1 = std::max(0, std::min(t.x0 + 1, max_x));
-          const int x2 = std::max(0, std::min(t.x0 + 2, max_x));
+        for ( int lx = xend; lx < local_x1; ++lx, ++accp, ++cntrp ) {
+          const XTap & t = xtabs_ptr[lx];
+          const int x0 = std::max(0, std::min(t.x0, max_gx));
+          const int x1 = std::max(0, std::min(t.x0 + 1, max_gx));
+          const int x2 = std::max(0, std::min(t.x0 + 2, max_gx));
 
           const cv::Vec2f v0 = rmp0[x0] * t.wx0 + rmp0[x1] * t.wx1 + rmp0[x2] * t.wx2;
           const cv::Vec2f v1 = rmp1[x0] * t.wx0 + rmp1[x1] * t.wx1 + rmp1[x2] * t.wx2;
@@ -317,7 +338,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,
               cfa_lut,
-              accp[x], cntrp[x]);
+              *accp, *cntrp);
         }
       }
     }
@@ -327,14 +348,16 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image,
 }
 
 template<class _Tp>
-static bool _cfa_accumulate_dispatch_weights(cv::InputArray cfa_image,
+static bool _cfa_accumulate_dispatch_weights(cv::InputArray cfa_image, cv::InputArray weights,
     cv::InputOutputArray _acc, cv::InputOutputArray _cntr,
-    const cv::Mat2f & rmap,
+    cv::InputArray rmap,
     const int cfa_lookup[2][2],
-    cv::InputArray weights)
+    float accScale, // ratio of acc pixel size / src pixel size
+    const cv::Point & accTopLeft)
 {
   if ( weights.empty() ) {
-    return _cfa_accumulate_core<_Tp, void>(cfa_image, _acc, _cntr, rmap, cfa_lookup, weights);
+    return _cfa_accumulate_core<_Tp, void>(cfa_image, weights, _acc, _cntr, rmap, cfa_lookup,
+        accScale, accTopLeft);
   }
 
   if ( weights.size() != cfa_image.size() ) {
@@ -345,9 +368,9 @@ static bool _cfa_accumulate_dispatch_weights(cv::InputArray cfa_image,
 
   switch ( weights.type() ) {
     case CV_8UC1:
-      return _cfa_accumulate_core<_Tp, uint8_t>(cfa_image, _acc, _cntr, rmap, cfa_lookup, weights);
+      return _cfa_accumulate_core<_Tp, uint8_t>(cfa_image, weights, _acc, _cntr, rmap, cfa_lookup, accScale, accTopLeft);
     case CV_32FC1:
-      return _cfa_accumulate_core<_Tp, float>(cfa_image, _acc, _cntr, rmap, cfa_lookup, weights);
+      return _cfa_accumulate_core<_Tp, float>(cfa_image, weights, _acc, _cntr, rmap, cfa_lookup, accScale, accTopLeft);
     default:
       break;
   }
@@ -360,8 +383,10 @@ static bool _cfa_accumulate_dispatch_weights(cv::InputArray cfa_image,
 
 bool cfa_drizzle_accumulate(cv::InputArray cfa_image, cv::InputArray weights,
     cv::InputOutputArray _acc, cv::InputOutputArray _cntr,
-    const cv::Mat2f & rmap,
-    const int cfa_lut[2][2])
+    cv::InputArray _rmap,
+    const int cfa_lut[2][2],
+    double accScale, // ratio of acc pixel size / src pixel size
+    const cv::Point & accTopleft)
 {
   INSTRUMENT_REGION("");
 
@@ -387,8 +412,14 @@ bool cfa_drizzle_accumulate(cv::InputArray cfa_image, cv::InputArray weights,
     return false;
   }
 
+  if( !_rmap.empty() && _rmap.type() != CV_32FC2 ) {
+    CF_ERROR("Bad rmap type=%d. Must be CV_32FC2", _rmap.type());
+    return false;
+  }
+
   CV_DISPATCH(cfa_image.depth(), _cfa_accumulate_dispatch_weights,
-      cfa_image, _acc, _cntr, rmap, cfa_lut, weights);
+      cfa_image, weights, _acc, _cntr, _rmap, cfa_lut,
+      float(accScale), accTopleft);
 
   CF_ERROR("APP BUG: BAD cfa_image.depth()=%d encountered in cfa_accumulate()", cfa_image.depth());
   return false;
@@ -476,13 +507,11 @@ static bool _cfa_drizzle_compute(const cv::Mat3f & acc, const cv::Mat3f & cntr,
 
 bool cfa_drizzle_compute(cv::InputArray _acc, cv::InputArray _cntr,
     cv::OutputArray avg, cv::OutputArray mask,
-    double dscale, int ddepth)
+    double dscale, int ddepth,
+    const cv::Rect & crop)
 {
-  if ( avg.fixedType() ) {
-    ddepth = avg.depth();
-  }
-  else if ( ddepth < 0 ) {
-    ddepth = CV_32F;
+  if ( !avg.needed() && !mask.needed() ) {
+    return true;
   }
 
   if ( _acc.empty() || _cntr.empty() || _acc.size() != _cntr.size() ) {
@@ -492,20 +521,35 @@ bool cfa_drizzle_compute(cv::InputArray _acc, cv::InputArray _cntr,
   }
 
   if ( _acc.type() != CV_32FC3 ) {
-    CF_ERROR("Bad acc image type: must be CV_8FC3");
+    CF_ERROR("Bad acc image type: must be CV_32FC3");
     return false;
   }
 
   if ( _cntr.type() != CV_32FC3 ) {
-    CF_ERROR("Bad cntr image type: must be CV_8FC3");
+    CF_ERROR("Bad cntr image type: must be CV_32FC3");
     return false;
   }
 
-  const cv::Mat3f acc = _acc.getMat();
-  const cv::Mat3f cntr = _cntr.getMat();
+  const cv::Rect full_rect(0, 0, _acc.cols(), _acc.rows());
+  const cv::Rect roi = crop.empty() ? full_rect : (crop & full_rect);
+  if ( roi.empty() ) {
+    CF_ERROR("Requested crop (%d,%d %dx%d) is outside accumulator (%dx%d)",
+        crop.x, crop.y, crop.width, crop.height, _acc.cols(), _acc.rows());
+    return false;
+  }
+
+  if ( avg.fixedType() ) {
+    ddepth = avg.depth();
+  }
+  else if ( ddepth < 0 ) {
+    ddepth = CV_32F;
+  }
+
+  const cv::Mat3f acc = _acc.getMat()(roi);
+  const cv::Mat3f cntr = _cntr.getMat()(roi);
 
   CV_DISPATCH(ddepth, _cfa_drizzle_compute, acc, cntr, avg, mask, float(dscale));
-  CF_ERROR("APP BUG: BAD ddepth=%d encountered in c_cfa_drizzle::compute", ddepth);
+  CF_ERROR("APP BUG: BAD ddepth=%d encountered in cfa_drizzle_compute", ddepth);
 
   return false;
 }

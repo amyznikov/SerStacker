@@ -67,13 +67,18 @@ void c_cfa_drizzle::generate_cfa_lut()
 
 bool c_cfa_drizzle::add(cv::InputArray src, cv::InputArray weights)
 {
+  const cv::Size src_size = src.size();
+  const int src_channels = src.channels();
+  const int msk_channels = weights.empty() ? 1 : weights.channels();
+
   if ( src.empty() || src.channels() != 1 ) {
     CF_ERROR("Expected non-empty single-channel raw bayer image, got channels=%d", src.channels());
     return false;
   }
 
-  const cv::Size src_size = src.size();
   cv::Size dst_size;
+  double accScale = 1.0;
+
   switch (_scale) {
     case DRIZZLE_SCALE_10x:
       dst_size = src_size;
@@ -81,18 +86,22 @@ bool c_cfa_drizzle::add(cv::InputArray src, cv::InputArray weights)
     case DRIZZLE_SCALE_15x:
       dst_size.width = src_size.width * 3 / 2;
       dst_size.height = src_size.height * 3 / 2;
+      accScale = 1.5;
       break;
     case DRIZZLE_SCALE_20x:
       dst_size.width = src_size.width * 2;
       dst_size.height = src_size.height * 2;
+      accScale = 2;
       break;
     case DRIZZLE_SCALE_30x:
       dst_size.width = src_size.width * 3;
       dst_size.height = src_size.height * 3;
+      accScale = 3;
       break;
     case DRIZZLE_SCALE_40x:
       dst_size.width = src_size.width * 4;
       dst_size.height = src_size.height * 4;
+      accScale = 4;
       break;
 
     default:
@@ -118,7 +127,7 @@ bool c_cfa_drizzle::add(cv::InputArray src, cv::InputArray weights)
     }
   }
 
-  if ( !cfa_drizzle_accumulate(src, weights, _accumulator, _counter, _rmap, _cfa_lut) ) {
+  if ( !cfa_drizzle_accumulate(src, weights, _accumulator, _counter, _rmap, _cfa_lut, accScale) ) {
     CF_ERROR("cfa_accumulate() fails");
     return false;
   }

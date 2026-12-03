@@ -7,6 +7,7 @@
 #include "c_frame_accumulation.h"
 #include "rgb_drizzle.h"
 #include "cfa_drizzle.h"
+#include "weighted_average.h"
 #include <core/settings/opencv_settings.h>
 #include <core/proc/pixtype.h>
 #include <core/proc/run-loop.h>
@@ -85,12 +86,6 @@ double c_canvas_drizzle::getAccScale(DRIZZLE_SCALE scale)
   }
   return 0.0;
 }
-
-//cv::Size c_canvas_drizzle::computeScaledSize(const cv::Size & size, double accScale)
-//{
-//  return cv::Size(cvFloor(size.width * accScale + 1e-4),
-//      cvFloor(size.height * accScale + 1e-4));
-//}
 
 inline cv::Point c_canvas_drizzle::scalePoint(const cv::Point & p) const
 {
@@ -305,6 +300,15 @@ bool c_canvas_drizzle::validateInput(cv::InputArray _src, cv::InputArray _weight
       out_required_cntr_channels = _weights.empty() ? 1 : _weights.channels();
       return true;
 
+    case CANVAS_INTERPOLATE:
+      if( cfa_input_expected ) {
+        CF_ERROR("Bad combination of _colorid=%d and drizzle method=%d", _colorid, _opts.method);
+        return false;
+      }
+      out_required_acc_channels = src_channels;
+      out_required_cntr_channels = _weights.empty() ? 1 : _weights.channels();
+      return true;
+
     default:
       CF_ERROR("Unknown or unsupported CANVAS_DRIZZLE_METHOD=%d", _opts.method);
       return false;
@@ -338,6 +342,7 @@ bool c_canvas_drizzle::add(cv::InputArray _src, cv::InputArray _weights,
 
   const int scaledMargin = cvRound(FRAME_MARGIN * accScale);
   cv::Point accTopLeft;
+  //cv::Rect dstRoi;
 
   if( true ) {
     std::scoped_lock lock(_mtx);
@@ -366,6 +371,7 @@ bool c_canvas_drizzle::add(cv::InputArray _src, cv::InputArray _weights,
       _cntr.setTo(cv::Scalar::all(0));
 
       _last_bbox = cv::Rect(target_x, target_y, scaledRemapSize.width, scaledRemapSize.height);
+      //dstRoi = _last_bbox;
       accTopLeft = _last_bbox.tl();
     }
     else {
@@ -406,7 +412,55 @@ bool c_canvas_drizzle::add(cv::InputArray _src, cv::InputArray _weights,
         return false;
       }
       break;
+    case CANVAS_INTERPOLATE: {
+      cv::Mat remapped_src, remapped_weights;
+      if ( _rmap.empty() ) {
+        remapped_src = _src.getMat();
+        if ( !_weights.empty() ) {
+          remapped_weights = _weights.getMat();
+        }
+      }
+      else {
+        cv::remap(_src, remapped_src, _rmap, cv::noArray(), cv::INTER_CUBIC, cv::BORDER_REFLECT101);
+        if ( !_weights.empty() ) {
+          const int interpolation = (_weights.depth() == CV_8U) ? cv::INTER_NEAREST : cv::INTER_LINEAR;
+          cv::remap(_weights, remapped_weights, _rmap, cv::noArray(), interpolation, cv::BORDER_CONSTANT);
+        }
+      }
 
+      if ( _opts.scale != DRIZZLE_SCALE_10x ) {
+        const cv::Size scaledSize = scaleSize(remapped_src.size());
+        cv::resize(remapped_src, remapped_src, scaledSize, 0, 0, cv::INTER_CUBIC);
+        if ( !remapped_weights.empty() ) {
+          const int interpolation = (remapped_weights.depth() == CV_8U) ? cv::INTER_NEAREST : cv::INTER_LINEAR;
+          cv::resize(remapped_weights, remapped_weights, scaledSize, 0, 0, interpolation);
+        }
+      }
+
+      const cv::Rect canvasRect(0, 0, _accumulator.cols, _accumulator.rows);
+      const cv::Rect dstRect(accTopLeft.x, accTopLeft.y, remapped_src.cols, remapped_src.rows);
+      const cv::Rect accROI = dstRect & canvasRect;
+      if ( accROI.empty() ) {
+        CF_ERROR("Bad Remapped image ROI: completely outside the canvas boundaries");
+        return true;
+      }
+
+      const cv::Rect srcROI(accROI.x - accTopLeft.x, accROI.y - accTopLeft.y, accROI.width, accROI.height);
+
+      remapped_src = remapped_src(srcROI);
+      if ( !remapped_weights.empty() ) {
+        remapped_weights = remapped_weights(srcROI);
+      }
+
+      cv::Mat acc = _accumulator(accROI);
+      cv::Mat cntr = _cntr(accROI);
+
+      if ( !weighted_average_update(remapped_src, remapped_weights, acc, cntr) ) {
+        CF_ERROR("weighted_average_update() fails");
+        return false;
+      }
+      break;
+    }
     default:
       CF_ERROR("Unknown or unsupported CANVAS_DRIZZLE_METHOD=%d", _opts.method);
       return false;
@@ -453,6 +507,14 @@ bool c_canvas_drizzle::compute(cv::OutputArray avg, cv::OutputArray mask,
         return false;
       }
       break;
+    case CANVAS_INTERPOLATE:
+      CF_DEBUG("X");
+      if ( !weighted_average_compute(local_accumulator, local_counter, avg, mask, dscale, ddepth, rbbox)) {
+        CF_ERROR("weighted_average_compute() fails");
+        return false;
+      }
+      CF_DEBUG("X");
+      break;
     default:
       CF_ERROR("Unknown or unsupported CANVAS_DRIZZLE_METHOD=%d", local_method);
       return false;
@@ -496,16 +558,6 @@ bool c_canvas_drizzle::get_reference_crop(cv::OutputArray ref_img, cv::OutputArr
     return compute(ref_img, ref_mask, dscale, ddepth, local_bbox);
   }
 
-//  const double accScale = getAccScale(local_scale);
-//  if ( accScale <= 0 ) {
-//    return false;
-//  }
-//  const cv::Size unscaledSize(cvRound(local_bbox.width / accScale),
-//      cvRound(local_bbox.height / accScale));
-//  if ( unscaledSize.width <= 0 || unscaledSize.height <= 0 ) {
-//    return false;
-//  }
-
   if ( ref_img.needed() && ddepth < 0 ) {
     ddepth = ref_img.fixedType() ? ref_img.depth() : CV_32F;
   }
@@ -527,26 +579,33 @@ bool c_canvas_drizzle::get_reference_crop(cv::OutputArray ref_img, cv::OutputArr
         return false;
       }
       break;
+    case CANVAS_INTERPOLATE:
+      CF_DEBUG("X");
+      if ( !weighted_average_compute(local_accumulator, local_counter, out_img, out_mask, dscale, ddepth, local_bbox)) {
+        CF_ERROR("weighted_average_compute() fails");
+        return false;
+      }
+      CF_DEBUG("X");
+      break;
     default:
       CF_ERROR("Unknown or unsupported CANVAS_DRIZZLE_METHOD=%d", local_method);
       return false;
   }
 
+  CF_DEBUG("X");
   outbbox = unscaleRect(local_bbox);
-
-//  outbbox.x = cvRound(local_bbox.x / accScale);
-//  outbbox.y = cvRound(local_bbox.y / accScale);
-//  outbbox.width = unscaledSize.width;
-//  outbbox.height = unscaledSize.height;
+  CF_DEBUG("X");
 
   if ( ref_img.needed() ) {
     cv::resize(hi_img, ref_img, outbbox.size(), 0, 0, cv::INTER_AREA);
   }
 
+  CF_DEBUG("X");
   if ( ref_mask.needed() ) {
     cv::resize(hi_mask, ref_mask, outbbox.size(), 0, 0, cv::INTER_NEAREST);
   }
 
+  CF_DEBUG("X");
   return true;
 }
 

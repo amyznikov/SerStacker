@@ -302,10 +302,10 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
     return false;
   }
 
-  const cv::Rect accRect(0, 0, _acc.cols(), _acc.rows());
-  const cv::Rect dstRect(accTopLeft.x, accTopLeft.y, dstSize.width, dstSize.height);
-  const cv::Rect validRect = dstRect & accRect;
-  if( validRect.empty() ) {
+  const cv::Rect accFullRect(0, 0, _acc.cols(), _acc.rows());
+  const cv::Rect dstFullRect(accTopLeft.x, accTopLeft.y, dstSize.width, dstSize.height);
+  const cv::Rect accValidRect = dstFullRect & accFullRect;
+  if( accValidRect.empty() ) {
     // Completely outside accumulator boundaries - nothing to accumulate
     return true;
   }
@@ -345,14 +345,14 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
   }
 
   // Offset of validRect inside dstRect (in scaled accumulator pixels)
-  const int local_x0 = validRect.x - accTopLeft.x;
-  const int local_x1 = local_x0 + validRect.width;
+  const int local_x0 = accValidRect.x - accTopLeft.x;
+  const int local_x1 = local_x0 + accValidRect.width;
   const int x_begin = std::clamp(raw_x_begin, local_x0, local_x1);
   const int x_end = std::clamp(raw_x_end, local_x0, local_x1);
 
   const XTap * const __restrict xtabs_ptr = xtabs.data();
 
-  parallel_for(validRect.y, validRect.y + validRect.height, [=](const auto & range) {
+  parallel_for(accValidRect.y, accValidRect.y + accValidRect.height, [=](const auto & range) {
 
     const float half_drop = 0.5f * std::min(step_x, step_y);
     const float half_acc_x = 0.5f * step_x;
@@ -370,8 +370,8 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
       const int ly = acc_y - accTopLeft.y;
       const float rmap_y = ly * step_y + offset_y;
 
-      float * __restrict accp = (float *)(acc_base + acc_y * acc_stride) + validRect.x * cn;
-      float * __restrict cntrp = (float *)(cntr_base + acc_y * cntr_stride) + validRect.x * cstep;
+      float * __restrict accp = (float *)(acc_base + acc_y * acc_stride) + accValidRect.x * cn;
+      float * __restrict cntrp = (float *)(cntr_base + acc_y * cntr_stride) + accValidRect.x * cstep;
 
       if ( !rmap_base ) { // no remap
         for ( int lx = local_x0; lx < local_x1; ++lx, accp += cn, cntrp += cstep ) {

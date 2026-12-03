@@ -211,15 +211,13 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
   const int cfa_cols = cfa_image.cols;
   const int grid_rows = gridSize.height;
   const int grid_cols = gridSize.width;
-
-  const float step_x = 1.0f / accScale;
-  const float step_y = 1.0f / accScale;
+  const float src_step = 1.0f / accScale;
 
   // Quadratic B-spline interpolation tables over full dstSize, sliced to validRect
   std::vector<XTap> xtabs;
   int raw_x_begin = 0, raw_x_end = dstSize.width;
   if ( rmap_base ) {
-    generate_xtabs(grid_cols, dstSize.width, step_x, xtabs, raw_x_begin, raw_x_end);
+    generate_xtabs(grid_cols, dstSize.width, src_step, xtabs, raw_x_begin, raw_x_end);
   }
 
   // Offset of validRect inside dstRect (in scaled accumulator pixels)
@@ -237,11 +235,11 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
         { cfa_lookup[1][0], cfa_lookup[1][1] }
     };
 
-    const float half_drop = 0.5f * std::min(step_x, step_y);
-    const float half_acc_x = 0.5f * step_x;
-    const float half_acc_y = 0.5f * step_y;
-    const float offset_x = 0.5f * step_x - 0.5f;
-    const float offset_y = 0.5f * step_y - 0.5f;
+    const float half_drop = 0.5f * src_step;
+    const float half_acc_x = 0.5f * src_step;
+    const float half_acc_y = 0.5f * src_step;
+    const float offset_x = 0.5f * src_step - 0.5f;
+    const float offset_y = 0.5f * src_step - 0.5f;
     const int xbeg = x_begin;
     const int xend = x_end;
     const int max_gx = grid_cols - 1;
@@ -249,14 +247,14 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
 
     for ( int acc_y = rbegin(range); acc_y < rend(range); ++acc_y ) {
       const int ly = acc_y - accTopLeft.y;
-      const float rmap_y = ly * step_y + offset_y;
+      const float rmap_y = ly * src_step + offset_y;
 
       cv::Vec3f * __restrict accp = (cv::Vec3f *)(acc_base + acc_y * acc_stride) + validRect.x;
       cv::Vec3f * __restrict cntrp = (cv::Vec3f *)(cntr_base + acc_y * cntr_stride) + validRect.x;
 
       if ( !rmap_base ) { // no remap
         for ( int lx = local_x0; lx < local_x1; ++lx, ++accp, ++cntrp ) {
-          const float rmap_x = lx * step_x + offset_x;
+          const float rmap_x = lx * src_step + offset_x;
           accumulate_cfa_pixel<_Tp, _Tpw>(rmap_x, rmap_y, cfa_cols, cfa_rows,
               half_drop, half_acc_x, half_acc_y,
               cfa_base, cfa_stride,

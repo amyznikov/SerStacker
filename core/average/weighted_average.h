@@ -16,7 +16,8 @@ bool weighted_average_update(cv::InputArray _src_image, cv::InputArray _src_weig
 
 bool weighted_average_compute(cv::InputArray acc, cv::InputArray cntr,
     cv::OutputArray avg, cv::OutputArray mask,
-    double dscale = 1.0, int ddepth = -1);
+    double dscale = 1.0, int ddepth = -1,
+    const cv::Rect & crop = cv::Rect());
 
 
 #endif /* __weighted_average_h__ */

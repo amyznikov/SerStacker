@@ -237,9 +237,10 @@ bool weighted_average_update(cv::InputArray _src_image, cv::InputArray _src_weig
   return false;
 }
 
-bool weighted_average_compute(cv::InputArray acc, cv::InputArray cntr,
+bool weighted_average_compute(cv::InputArray _acc, cv::InputArray _cntr,
     cv::OutputArray avg, cv::OutputArray mask,
-    double dscale, int ddepth)
+    double dscale, int ddepth,
+    const cv::Rect & crop)
 {
   if( avg.fixedType() ) {
     ddepth = avg.depth();
@@ -247,6 +248,17 @@ bool weighted_average_compute(cv::InputArray acc, cv::InputArray cntr,
   else if( ddepth < 0 ) {
     ddepth = CV_32F;
   }
+
+  const cv::Rect full_rect(0, 0, _acc.cols(), _acc.rows());
+  const cv::Rect roi = crop.empty() ? full_rect : (crop & full_rect);
+  if ( roi.empty() ) {
+    CF_ERROR("Requested crop (%d,%d %dx%d) is outside accumulator (%dx%d)",
+        crop.x, crop.y, crop.width, crop.height, _acc.cols(), _acc.rows());
+    return false;
+  }
+
+  const cv::Mat acc = _acc.getMat()(roi);
+  const cv::Mat cntr = _cntr.getMat()(roi);
 
   if( avg.needed() ) {
     if( ddepth < 0 ) {
@@ -256,18 +268,39 @@ bool weighted_average_compute(cv::InputArray acc, cv::InputArray cntr,
       acc.copyTo(avg);
     }
     else {
-      acc.getMat().convertTo(avg, ddepth, dscale);
+      acc.convertTo(avg, ddepth, dscale);
     }
   }
 
   if( mask.needed() ) {
-    if( cntr.channels() == 1 || (mask.fixedType() && mask.channels() == cntr.channels()) ) {
-      cv::compare(cntr, 0, mask, cv::CMP_GT);
+
+    int mdepth, mchannels;
+    if ( mask.fixedType() ) {
+      mdepth = mask.depth();
+      mchannels = mask.channels();
     }
     else {
-      cv::Mat1f w_max;
-      reduce_color_channels(cntr, w_max, cv::REDUCE_MAX);
-      cv::compare(w_max, 0, mask, cv::CMP_GT);
+      mdepth = CV_8U;
+      mchannels = 1;
+    }
+
+    if( cntr.channels() == mchannels ) {
+      if ( cntr.depth() == mdepth ) { // CV_32F
+        cntr.copyTo(mask);
+      }
+      else { // CV_8U
+        cv::compare(cntr, 0, mask, cv::CMP_GT);
+      }
+    }
+    else {
+      cv::Mat wmax;
+      reduce_color_channels(cntr, wmax, cv::REDUCE_MAX);
+      if ( wmax.depth() == mdepth ) { // CV_32F
+        wmax.copyTo(mask);
+      }
+      else { // CV_8U
+        cv::compare(wmax, 0, mask, cv::CMP_GT);
+      }
     }
   }
 

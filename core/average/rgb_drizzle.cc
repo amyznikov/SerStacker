@@ -75,7 +75,7 @@ template<class _Tp, class _Tpw, bool _PerChannelCounter>
 static ALWAYS_INLINE
 void accumulate_pixel(float px, float py,
     const int src_cols, const int src_rows,
-    const float half_drop, const float half_acc_x, const float half_acc_y,
+    const float half_drop, const float half_src_step,
     const uint8_t * __restrict src_base, const size_t src_stride,
     const uint8_t * __restrict wmap_base, const size_t wmap_stride,
     float * __restrict accp, float * __restrict cntrp,
@@ -100,8 +100,8 @@ void accumulate_pixel(float px, float py,
   const _Tp * const __restrict s10 = src1 + ix0 * src_channels;
   const _Tp * const __restrict s11 = src1 + ix1 * src_channels;
 
-  const float ax0 = px - half_acc_x, ax1 = px + half_acc_x;
-  const float ay0 = py - half_acc_y, ay1 = py + half_acc_y;
+  const float ax0 = px - half_src_step, ax1 = px + half_src_step;
+  const float ay0 = py - half_src_step, ay1 = py + half_src_step;
   const float wx0 = std::max(0.0f, std::min(ax1, sx0 + half_drop) - std::max(ax0, sx0 - half_drop));
   const float wx1 = std::max(0.0f, std::min(ax1, sx1 + half_drop) - std::max(ax0, sx1 - half_drop));
   const float wy0 = std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop)) * valid_mask;
@@ -333,15 +333,13 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
   const int src_cols = src.cols;
   const int grid_rows = gridSize.height;
   const int grid_cols = gridSize.width;
-
-  const float step_x = 1.0f / accScale;
-  const float step_y = 1.0f / accScale;
+  const float src_step = 1.0f / accScale;
 
   // Quadratic B-spline interpolation tables over full dstSize, sliced to validRect
   std::vector<XTap> xtabs;
   int raw_x_begin = 0, raw_x_end = dstSize.width;
   if ( rmap_base ) {
-    generate_xtabs(grid_cols, dstSize.width, step_x, xtabs, raw_x_begin, raw_x_end);
+    generate_xtabs(grid_cols, dstSize.width, src_step, xtabs, raw_x_begin, raw_x_end);
   }
 
   // Offset of validRect inside dstRect (in scaled accumulator pixels)
@@ -350,15 +348,14 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
   const int x_begin = std::clamp(raw_x_begin, local_x0, local_x1);
   const int x_end = std::clamp(raw_x_end, local_x0, local_x1);
 
-  const XTap * const __restrict xtabs_ptr = xtabs.data();
+  const XTap * const __restrict xtabsp = xtabs.data();
 
   parallel_for(accValidRect.y, accValidRect.y + accValidRect.height, [=](const auto & range) {
 
-    const float half_drop = 0.5f * std::min(step_x, step_y);
-    const float half_acc_x = 0.5f * step_x;
-    const float half_acc_y = 0.5f * step_y;
-    const float offset_x = 0.5f * step_x - 0.5f;
-    const float offset_y = 0.5f * step_y - 0.5f;
+    const float half_drop = 1.f * src_step;
+    const float half_src_step = 0.5f * src_step;
+    const float offset_x = 0.5f * src_step - 0.5f;
+    const float offset_y = 0.5f * src_step - 0.5f;
     const int cn = src_channels;
     const int cstep = _PerChannelCounter ? src_channels : 1;
     const int xbeg = x_begin;
@@ -368,16 +365,16 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
 
     for ( int acc_y = rbegin(range); acc_y < rend(range); ++acc_y ) {
       const int ly = acc_y - accTopLeft.y;
-      const float rmap_y = ly * step_y + offset_y;
+      const float rmap_y = ly * src_step + offset_y;
 
       float * __restrict accp = (float *)(acc_base + acc_y * acc_stride) + accValidRect.x * cn;
       float * __restrict cntrp = (float *)(cntr_base + acc_y * cntr_stride) + accValidRect.x * cstep;
 
       if ( !rmap_base ) { // no remap
         for ( int lx = local_x0; lx < local_x1; ++lx, accp += cn, cntrp += cstep ) {
-          const float rmap_x = lx * step_x + offset_x;
+          const float rmap_x = lx * src_step + offset_x;
           accumulate_pixel<_Tp, _Tpw, _PerChannelCounter>(rmap_x, rmap_y, src_cols, src_rows,
-              half_drop, half_acc_x, half_acc_y,
+              half_drop, half_src_step,
               src_base, src_stride,
               wmap_base, wmap_stride,
               accp, cntrp,
@@ -402,7 +399,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
 
         // Left edge with bounds checking
         for ( int lx = local_x0; lx < xbeg; ++lx, accp += cn, cntrp += cstep ) {
-          const XTap & t = xtabs_ptr[lx];
+          const XTap & t = xtabsp[lx];
           const int x0 = std::max(0, std::min(t.x0, max_gx));
           const int x1 = std::max(0, std::min(t.x0 + 1, max_gx));
           const int x2 = std::max(0, std::min(t.x0 + 2, max_gx));
@@ -413,7 +410,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
           accumulate_pixel<_Tp, _Tpw, _PerChannelCounter>(p[0], p[1], src_cols, src_rows,
-              half_drop, half_acc_x, half_acc_y,
+              half_drop, half_src_step,
               src_base, src_stride,
               wmap_base, wmap_stride,
               accp, cntrp,
@@ -422,7 +419,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
 
         // Central zone with no branching, sequential memory access
         for ( int lx = xbeg; lx < xend; ++lx, accp += cn, cntrp += cstep ) {
-          const XTap & t = xtabs_ptr[lx];
+          const XTap & t = xtabsp[lx];
           const cv::Vec2f * __restrict p0 = rmp0 + t.x0;
           const cv::Vec2f * __restrict p1 = rmp1 + t.x0;
           const cv::Vec2f * __restrict p2 = rmp2 + t.x0;
@@ -433,7 +430,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
           accumulate_pixel<_Tp, _Tpw, _PerChannelCounter>(p[0], p[1], src_cols, src_rows,
-              half_drop, half_acc_x, half_acc_y,
+              half_drop, half_src_step,
               src_base, src_stride,
               wmap_base, wmap_stride,
               accp, cntrp,
@@ -442,7 +439,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
 
         // Right edge with bounds checking
         for ( int lx = xend; lx < local_x1; ++lx, accp += cn, cntrp += cstep ) {
-          const XTap & t = xtabs_ptr[lx];
+          const XTap & t = xtabsp[lx];
           const int x0 = std::max(0, std::min(t.x0, max_gx));
           const int x1 = std::max(0, std::min(t.x0 + 1, max_gx));
           const int x2 = std::max(0, std::min(t.x0 + 2, max_gx));
@@ -453,7 +450,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
           accumulate_pixel<_Tp, _Tpw, _PerChannelCounter>(p[0], p[1], src_cols, src_rows,
-              half_drop, half_acc_x, half_acc_y,
+              half_drop, half_src_step,
               src_base, src_stride,
               wmap_base, wmap_stride,
               accp, cntrp,

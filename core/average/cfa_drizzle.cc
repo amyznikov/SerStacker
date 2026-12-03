@@ -72,13 +72,13 @@ template<class _Tp, class _Tpw>
 static ALWAYS_INLINE
 void accumulate_cfa_pixel(float px, float py,
     const int cfa_cols, const int cfa_rows,
-    const float half_drop, const float half_acc_x, const float half_acc_y,
+    const float half_drop, const float half_src_step,
     const uint8_t * __restrict cfa_base, const size_t cfa_stride,
     const uint8_t * __restrict wmap_base, const size_t wmap_stride,
     const int cfa_lut[2][2],
     cv::Vec3f & accp, cv::Vec3f & cntrp)
 {
-  constexpr bool has_weights = !std::is_void_v<_Tpw>;
+  constexpr bool has_input_weights = !std::is_void_v<_Tpw>;
 
   const bool in_bounds = (px >= -0.5f) & (px <= cfa_cols - 0.5f) & (py >= -0.5f) & (py <= cfa_rows - 0.5f);
   const float valid_mask = in_bounds ? 1.0f : 0.0f;
@@ -100,8 +100,8 @@ void accumulate_cfa_pixel(float px, float py,
   const float v10 = src1[ix0], v11 = src1[ix1];
 
   // acc footprint boundaries in CFA coordinates
-  const float ax0 = px - half_acc_x, ax1 = px + half_acc_x;
-  const float ay0 = py - half_acc_y, ay1 = py + half_acc_y;
+  const float ax0 = px - half_src_step, ax1 = px + half_src_step;
+  const float ay0 = py - half_src_step, ay1 = py + half_src_step;
 
   // 1D intersections for 2x2
   const float wx0 = std::max(0.0f, std::min(ax1, sx0 + half_drop) - std::max(ax0, sx0 - half_drop));
@@ -114,7 +114,7 @@ void accumulate_cfa_pixel(float px, float py,
   float w10 = wy1 * wx0;
   float w11 = wy1 * wx1;
 
-  if constexpr ( has_weights ) {
+  if constexpr ( has_input_weights ) {
     const _Tpw * const __restrict wm0 = (const _Tpw *)(wmap_base + iy0 * wmap_stride);
     const _Tpw * const __restrict wm1 = (const _Tpw *)(wmap_base + iy1 * wmap_stride);
 
@@ -226,7 +226,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
   const int x_begin = std::clamp(raw_x_begin, local_x0, local_x1);
   const int x_end = std::clamp(raw_x_end, local_x0, local_x1);
 
-  const XTap * const __restrict xtabs_ptr = xtabs.data();
+  const XTap * const __restrict xtabsp = xtabs.data();
 
   parallel_for(validRect.y, validRect.y + validRect.height, [=](const auto & range) {
 
@@ -236,8 +236,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
     };
 
     const float half_drop = 0.5f * src_step;
-    const float half_acc_x = 0.5f * src_step;
-    const float half_acc_y = 0.5f * src_step;
+    const float half_src_step = 0.5f * src_step;
     const float offset_x = 0.5f * src_step - 0.5f;
     const float offset_y = 0.5f * src_step - 0.5f;
     const int xbeg = x_begin;
@@ -256,7 +255,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
         for ( int lx = local_x0; lx < local_x1; ++lx, ++accp, ++cntrp ) {
           const float rmap_x = lx * src_step + offset_x;
           accumulate_cfa_pixel<_Tp, _Tpw>(rmap_x, rmap_y, cfa_cols, cfa_rows,
-              half_drop, half_acc_x, half_acc_y,
+              half_drop, half_src_step,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,
               cfa_lut,
@@ -281,7 +280,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
 
         // Left edge with bounds checking
         for ( int lx = local_x0; lx < xbeg; ++lx, ++accp, ++cntrp ) {
-          const XTap & t = xtabs_ptr[lx];
+          const XTap & t = xtabsp[lx];
           const int x0 = std::max(0, std::min(t.x0, max_gx));
           const int x1 = std::max(0, std::min(t.x0 + 1, max_gx));
           const int x2 = std::max(0, std::min(t.x0 + 2, max_gx));
@@ -292,7 +291,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
           accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], cfa_cols, cfa_rows,
-              half_drop, half_acc_x, half_acc_y,
+              half_drop, half_src_step,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,
               cfa_lut,
@@ -301,7 +300,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
 
         // Central zone with no branching, sequential memory access
         for ( int lx = xbeg; lx < xend; ++lx, ++accp, ++cntrp ) {
-          const XTap & t = xtabs_ptr[lx];
+          const XTap & t = xtabsp[lx];
           const cv::Vec2f * __restrict p0 = rmp0 + t.x0;
           const cv::Vec2f * __restrict p1 = rmp1 + t.x0;
           const cv::Vec2f * __restrict p2 = rmp2 + t.x0;
@@ -312,7 +311,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
           accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], cfa_cols, cfa_rows,
-              half_drop, half_acc_x, half_acc_y,
+              half_drop, half_src_step,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,
               cfa_lut,
@@ -321,7 +320,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
 
         // Right edge with bounds checking
         for ( int lx = xend; lx < local_x1; ++lx, ++accp, ++cntrp ) {
-          const XTap & t = xtabs_ptr[lx];
+          const XTap & t = xtabsp[lx];
           const int x0 = std::max(0, std::min(t.x0, max_gx));
           const int x1 = std::max(0, std::min(t.x0 + 1, max_gx));
           const int x2 = std::max(0, std::min(t.x0 + 2, max_gx));
@@ -332,7 +331,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
           accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], cfa_cols, cfa_rows,
-              half_drop, half_acc_x, half_acc_y,
+              half_drop, half_src_step,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,
               cfa_lut,

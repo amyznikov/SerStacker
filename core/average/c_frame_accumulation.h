@@ -445,6 +445,98 @@ protected:
   DRIZZLE_SCALE _scale = DRIZZLE_SCALE_10x;
 };
 
+
+class c_wa_drizzle :
+    public c_frame_accumulation
+{
+public:
+  typedef c_wa_drizzle this_class;
+  typedef c_frame_accumulation base;
+  typedef std::shared_ptr<this_class> ptr;
+
+  c_wa_drizzle() = default;
+
+  c_wa_drizzle(DRIZZLE_SCALE scale = DRIZZLE_SCALE_10x) :
+      _scale(scale)
+  {
+  }
+
+  void set_scale(DRIZZLE_SCALE v)
+  {
+    if ( _scale != v ) {
+      clear();
+      _scale = v;
+    }
+  }
+
+  DRIZZLE_SCALE scale() const
+  {
+    return _scale;
+  }
+
+  void set_remap(const cv::Mat2f & rmap)
+  {
+    _rmap = rmap;
+  }
+
+  const cv::Mat2f & remap() const
+  {
+    return _rmap;
+  }
+
+  cv::Size accumulator_size() const final
+  {
+    return _accumulator.size();
+  }
+
+  cv::Mat get_accumulator() const final
+  {
+    return _accumulator;
+  }
+
+  cv::Mat get_counter() const final
+  {
+    return _counter;
+  }
+
+  void clear() final
+  {
+    _accumulator.release();
+    _counter.release();
+    _rmap.release();
+    _scaled_rmap.release();
+    _accumulated_frames = 0;
+  }
+
+  bool reinitialize(cv::InputArray src, cv::InputArray accw) final
+  {
+    return false;
+  }
+
+  bool add(cv::InputArray src, cv::InputArray weights = cv::noArray()) final;
+  bool compute(cv::OutputArray avg, cv::OutputArray mask = cv::noArray(), double dscale = 1.0, int ddepth = -1) const final;
+
+protected:
+  template<typename Fn>
+  inline auto synchronized(Fn && fn) const
+  {
+    std::scoped_lock lock(_mtx);
+    if constexpr ( std::is_void_v<std::invoke_result_t<Fn>> ) {
+      std::forward<Fn>(fn)();
+    }
+    else {
+      return std::forward<Fn>(fn)();
+    }
+  }
+
+protected:
+  mutable std::mutex _mtx;
+  cv::Mat _accumulator;
+  cv::Mat _counter;
+  cv::Mat2f _rmap, _scaled_rmap;
+  DRIZZLE_SCALE _scale = DRIZZLE_SCALE_10x;
+};
+
 /////////////////////////////////////////////////////////////////////
 
 // FIXME: select automatically based on COLORID
@@ -665,6 +757,7 @@ protected:
   int _cfa_lut[2][2] = {{0}};
   cv::Mat _accumulator;
   cv::Mat _cntr;
+  cv::Mat _scaled_rmap;
   cv::Rect _last_bbox;
   //cv::Size _canvasSize;
   int _accumulated_frames = 0;

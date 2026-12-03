@@ -240,8 +240,8 @@ static bool __areaRemap2_scalar_mask(cv::InputArray srcImage, cv::InputArray src
     const float half_drop = 0.5f * drop_size;
     const float half_acc_x = 0.5f * step_x;
     const float half_acc_y = 0.5f * step_y;
-    const float inv_pixel_area = 1.0f / (step_x * step_y);
-    constexpr float u8_scale = 1.0f / 255.0f;
+    //const float inv_pixel_area = 1.0f / (step_x * step_y);
+    constexpr float u8_scale = 1.0f;// / 255.0f;
 
     for ( int y = rbegin(range); y < rend(range); ++y ) {
 
@@ -325,10 +325,10 @@ static bool __areaRemap2_scalar_mask(cv::InputArray srcImage, cv::InputArray src
           dstm_row[x] = (in_bounds & (wsum > 0.0f)) ? 255 : 0;
         }
         else if ( dst_mode == DstMaskMode::F32C1 ) {
-          ((float *)dstm_row)[x] = wsum * inv_pixel_area;
+          ((float *)dstm_row)[x] = wsum;// * inv_pixel_area;
         }
         else if ( dst_mode == DstMaskMode::F32CN ) {
-          const float cov = wsum * inv_pixel_area;
+          const float cov = wsum;// * inv_pixel_area;
           float * const out_m = ((float *)dstm_row) + x * cn;
           for ( int c = 0; c < cn; ++c ) {
             out_m[c] = cov;
@@ -401,7 +401,7 @@ static bool __areaRemap2_planar_mask(cv::InputArray srcImage, cv::InputArray src
     const float half_drop = 0.5f * drop_size;
     const float half_acc_x = 0.5f * step_x;
     const float half_acc_y = 0.5f * step_y;
-    const float inv_pixel_area = 1.0f / (step_x * step_y);
+    //const float inv_pixel_area = 1.0f / (step_x * step_y);
 
     for ( int y = rbegin(range); y < rend(range); ++y ) {
 
@@ -478,7 +478,7 @@ static bool __areaRemap2_planar_mask(cv::InputArray srcImage, cv::InputArray src
         if ( dst_mode == DstMaskMode::F32CN ) {
           float * const out_m = ((float *)dstm_row) + x * cn;
           for ( int c = 0; c < cn; ++c ) {
-            out_m[c] = wsums[c] * inv_pixel_area;
+            out_m[c] = wsums[c];// * inv_pixel_area;
           }
         }
         else if ( dst_mode == DstMaskMode::U8C1 ) {

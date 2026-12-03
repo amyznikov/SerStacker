@@ -50,6 +50,8 @@ const c_enum_member* members_of<frame_accumulation_method>()
       { frame_accumulation_cfa_drizzle, "CFA_DRIZZLE",
           "Experimental code for CFA pattern drizzle" },
 
+      { frame_accumulation_wa_drizzle, "WA_DRIZZLE",
+          "Experimental code for WA drizzle" },
 
       { frame_accumulation_focus_stack, "focus_stack",
           "Focus stacking based on paper of Wang and Chang 2011" },
@@ -334,6 +336,8 @@ c_frame_accumulation::ptr c_image_stacking_pipeline::create_frame_accumulation(c
       return c_frame_accumulation::ptr(new c_cfa_drizzle(opts.drizzle_scale));
     case frame_accumulation_rgb_drizzle:
       return c_frame_accumulation::ptr(new c_rgb_drizzle(opts.drizzle_scale));
+    case frame_accumulation_wa_drizzle:
+      return c_frame_accumulation::ptr(new c_wa_drizzle(opts.drizzle_scale));
     default:
       break;
   }
@@ -1008,7 +1012,8 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
 
   const bool is_drizzle_accumulate =
       accopts.accumulation_method == frame_accumulation_cfa_drizzle ||
-      accopts.accumulation_method == frame_accumulation_rgb_drizzle;
+      accopts.accumulation_method == frame_accumulation_rgb_drizzle ||
+      accopts.accumulation_method == frame_accumulation_wa_drizzle;
 
   if ( !input_sequence->seek(startpos) ) {
     CF_ERROR("input_sequence->seek(startpos=%d) fails", startpos);
@@ -1407,7 +1412,13 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
 
     if ( _frame_accumulation ) {
 
-      if( c_rgb_drizzle *drizzle = dynamic_cast<c_rgb_drizzle*>(_frame_accumulation.get()) ) {
+      if( c_wa_drizzle *drizzle = dynamic_cast<c_wa_drizzle*>(_frame_accumulation.get()) ) {
+        INSTRUMENT_REGION("wa_drizzle");
+
+        drizzle->set_remap(current_remap);
+        drizzle->add(current_frame, current_weights);
+      }
+      else if( c_rgb_drizzle *drizzle = dynamic_cast<c_rgb_drizzle*>(_frame_accumulation.get()) ) {
         INSTRUMENT_REGION("rgb_drizzle");
 
         drizzle->set_remap(current_remap);

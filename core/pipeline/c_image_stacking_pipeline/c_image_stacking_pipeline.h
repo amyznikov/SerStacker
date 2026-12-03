@@ -30,6 +30,7 @@ enum frame_accumulation_method
   frame_accumulation_focus_stack,
   frame_accumulation_rgb_drizzle,
   frame_accumulation_cfa_drizzle,
+  frame_accumulation_wa_drizzle,
 };
 
 struct c_image_stacking_input_options :

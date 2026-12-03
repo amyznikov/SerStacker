@@ -6,7 +6,6 @@
  */
 #include "c_frame_accumulation.h"
 #include "rgb_drizzle.h"
-#include "cfa_drizzle.h"
 #include <core/proc/pixtype.h>
 #include <core/proc/run-loop.h>
 #include <core/ssprintf.h>

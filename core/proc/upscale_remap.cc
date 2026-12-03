@@ -82,7 +82,7 @@ bool upscaleRemap(cv::InputArray _srcmap, cv::OutputArray _dstmap, const cv::Siz
   uint8_t * const dst_base = dst.ptr();
   const size_t dst_stride = dst.step;
 
-  const XTap * const __restrict xtabs_ptr = xtabs.data();
+  const XTap * const __restrict xtabsp = xtabs.data();
 
   parallel_for(0, dstSize.height, [=](const auto & range) {
 
@@ -113,7 +113,7 @@ bool upscaleRemap(cv::InputArray _srcmap, cv::OutputArray _dstmap, const cv::Siz
 
       // Left edge with bounds checking
       for ( int x = 0; x < xbeg; ++x ) {
-        const XTap & t = xtabs_ptr[x];
+        const XTap & t = xtabsp[x];
         const int x0 = std::max(0, std::min(t.x0, max_x));
         const int x1 = std::max(0, std::min(t.x0 + 1, max_x));
         const int x2 = std::max(0, std::min(t.x0 + 2, max_x));
@@ -127,7 +127,7 @@ bool upscaleRemap(cv::InputArray _srcmap, cv::OutputArray _dstmap, const cv::Siz
 
       // Central zone with no branching, sequential memory access
       for ( int x = xbeg; x < xend; ++x ) {
-        const XTap & t = xtabs_ptr[x];
+        const XTap & t = xtabsp[x];
         const cv::Vec2f * __restrict p0 = src0 + t.x0;
         const cv::Vec2f * __restrict p1 = src1 + t.x0;
         const cv::Vec2f * __restrict p2 = src2 + t.x0;
@@ -141,7 +141,7 @@ bool upscaleRemap(cv::InputArray _srcmap, cv::OutputArray _dstmap, const cv::Siz
 
       // Right edge with bounds checking
       for ( int x = xend; x < dstSize.width; ++x ) {
-        const XTap & t = xtabs_ptr[x];
+        const XTap & t = xtabsp[x];
         const int x0 = std::max(0, std::min(t.x0, max_x));
         const int x1 = std::max(0, std::min(t.x0 + 1, max_x));
         const int x2 = std::max(0, std::min(t.x0 + 2, max_x));

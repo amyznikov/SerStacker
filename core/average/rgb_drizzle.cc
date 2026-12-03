@@ -71,7 +71,7 @@ static void generate_xtabs(const int grid_width, const int dst_width, const floa
   out_x_end = x_end;
 }
 
-template<class _Tp, class _Tpw, bool _PerChannelWeights>
+template<class _Tp, class _Tpw, bool _PerChannelCounter>
 static ALWAYS_INLINE
 void accumulate_pixel(float px, float py,
     const int src_cols, const int src_rows,
@@ -81,7 +81,7 @@ void accumulate_pixel(float px, float py,
     float * __restrict accp, float * __restrict cntrp,
     const int src_channels)
 {
-  constexpr bool has_weights = !std::is_void_v<_Tpw>;
+  constexpr bool has_input_weights = !std::is_void_v<_Tpw>;
 
   const bool in_bounds = (px >= -0.5f) & (px <= src_cols - 0.5f) & (py >= -0.5f) & (py <= src_rows - 0.5f);
   const float valid_mask = in_bounds ? 1.0f : 0.0f;
@@ -107,14 +107,14 @@ void accumulate_pixel(float px, float py,
   const float wy0 = std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop)) * valid_mask;
   const float wy1 = std::max(0.0f, std::min(ay1, sy1 + half_drop) - std::max(ay0, sy1 - half_drop)) * valid_mask;
 
-  if constexpr ( !has_weights ) {
+  if constexpr ( !has_input_weights ) {
     const float w00 = wy0 * wx0;
     const float w01 = wy0 * wx1;
     const float w10 = wy1 * wx0;
     const float w11 = wy1 * wx1;
     const float wsum = w00 + w01 + w10 + w11;
 
-    if constexpr ( !_PerChannelWeights ) {
+    if constexpr ( !_PerChannelCounter ) {
       *cntrp += wsum;
       switch (src_channels) {
         case 1:
@@ -151,7 +151,7 @@ void accumulate_pixel(float px, float py,
       }
     }
   }
-  else if constexpr ( !_PerChannelWeights ) { // wmap_channels == 1, cntr_channels == 1
+  else if constexpr ( !_PerChannelCounter ) { // wmap_channels == 1, cntr_channels == 1
     const _Tpw * const __restrict wm0 = (const _Tpw*) (wmap_base + iy0 * wmap_stride);
     const _Tpw * const __restrict wm1 = (const _Tpw*) (wmap_base + iy1 * wmap_stride);
 
@@ -219,7 +219,7 @@ void accumulate_pixel(float px, float py,
 
 } // namespace
 
-template<class _Tp, class _Tpw, bool _PerChannelWeights>
+template<class _Tp, class _Tpw, bool _PerChannelCounter>
 static bool _rgb_drizzle_core(cv::InputArray _src_image,
     cv::InputOutputArray _acc,
     cv::InputOutputArray _cntr,
@@ -268,7 +268,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
     return false;
   }
 
-  if constexpr ( !_PerChannelWeights ) {
+  if constexpr ( !_PerChannelCounter ) {
     if( cntr_channels != 1 ) {
       CF_ERROR("Bad cntr channels: %d. Expected 1", cntr_channels);
       return false;
@@ -360,7 +360,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
     const float offset_x = 0.5f * step_x - 0.5f;
     const float offset_y = 0.5f * step_y - 0.5f;
     const int cn = src_channels;
-    const int cstep = _PerChannelWeights ? src_channels : 1;
+    const int cstep = _PerChannelCounter ? src_channels : 1;
     const int xbeg = x_begin;
     const int xend = x_end;
     const int max_gx = grid_cols - 1;
@@ -376,7 +376,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
       if ( !rmap_base ) { // no remap
         for ( int lx = local_x0; lx < local_x1; ++lx, accp += cn, cntrp += cstep ) {
           const float rmap_x = lx * step_x + offset_x;
-          accumulate_pixel<_Tp, _Tpw, _PerChannelWeights>(rmap_x, rmap_y, src_cols, src_rows,
+          accumulate_pixel<_Tp, _Tpw, _PerChannelCounter>(rmap_x, rmap_y, src_cols, src_rows,
               half_drop, half_acc_x, half_acc_y,
               src_base, src_stride,
               wmap_base, wmap_stride,
@@ -412,7 +412,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
           const cv::Vec2f v2 = rmp2[x0] * t.wx0 + rmp2[x1] * t.wx1 + rmp2[x2] * t.wx2;
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
-          accumulate_pixel<_Tp, _Tpw, _PerChannelWeights>(p[0], p[1], src_cols, src_rows,
+          accumulate_pixel<_Tp, _Tpw, _PerChannelCounter>(p[0], p[1], src_cols, src_rows,
               half_drop, half_acc_x, half_acc_y,
               src_base, src_stride,
               wmap_base, wmap_stride,
@@ -432,7 +432,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
           const cv::Vec2f v2 = p2[0] * t.wx0 + p2[1] * t.wx1 + p2[2] * t.wx2;
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
-          accumulate_pixel<_Tp, _Tpw, _PerChannelWeights>(p[0], p[1], src_cols, src_rows,
+          accumulate_pixel<_Tp, _Tpw, _PerChannelCounter>(p[0], p[1], src_cols, src_rows,
               half_drop, half_acc_x, half_acc_y,
               src_base, src_stride,
               wmap_base, wmap_stride,
@@ -452,7 +452,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
           const cv::Vec2f v2 = rmp2[x0] * t.wx0 + rmp2[x1] * t.wx1 + rmp2[x2] * t.wx2;
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
-          accumulate_pixel<_Tp, _Tpw, _PerChannelWeights>(p[0], p[1], src_cols, src_rows,
+          accumulate_pixel<_Tp, _Tpw, _PerChannelCounter>(p[0], p[1], src_cols, src_rows,
               half_drop, half_acc_x, half_acc_y,
               src_base, src_stride,
               wmap_base, wmap_stride,

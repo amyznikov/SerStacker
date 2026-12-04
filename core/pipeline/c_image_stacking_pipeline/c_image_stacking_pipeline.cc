@@ -333,11 +333,11 @@ c_frame_accumulation::ptr c_image_stacking_pipeline::create_frame_accumulation(c
     case frame_accumulation_focus_stack:
       return c_frame_accumulation::ptr(new c_laplacian_pyramid_focus_stacking(opts.fs));
     case frame_accumulation_cfa_drizzle:
-      return c_frame_accumulation::ptr(new c_cfa_drizzle(opts.drizzle_scale));
+      return c_frame_accumulation::ptr(new c_cfa_drizzle(opts.drizzle_scale, opts.drizzle_drop_scale));
     case frame_accumulation_rgb_drizzle:
-      return c_frame_accumulation::ptr(new c_rgb_drizzle(opts.drizzle_scale));
+      return c_frame_accumulation::ptr(new c_rgb_drizzle(opts.drizzle_scale, opts.drizzle_drop_scale));
     case frame_accumulation_wa_drizzle:
-      return c_frame_accumulation::ptr(new c_wa_drizzle(opts.drizzle_scale));
+      return c_frame_accumulation::ptr(new c_wa_drizzle(opts.drizzle_scale, opts.drizzle_drop_scale));
     default:
       break;
   }
@@ -1834,6 +1834,7 @@ bool c_image_stacking_pipeline::serialize(c_config_setting settings, bool save)
 
     SERIALIZE_OPTION(section, save, opts, accumulation_method);
     SERIALIZE_OPTION(section, save, opts, drizzle_scale);
+    SERIALIZE_OPTION(section, save, opts, drizzle_drop_scale);
 
     if( auto group = SERIALIZE_GROUP(section, save, "sharpness_measure") ) {
       serialize_local_variance_map_options(group, save, opts.sharpness_measure);
@@ -1856,6 +1857,7 @@ bool c_image_stacking_pipeline::serialize(c_config_setting settings, bool save)
     c_frame_accumulation_options & opts = _stack_options.accumulation;
     SERIALIZE_OPTION(section, save, opts, accumulation_method);
     SERIALIZE_OPTION(section, save, opts, drizzle_scale);
+    SERIALIZE_OPTION(section, save, opts, drizzle_drop_scale);
 
     if( auto group = SERIALIZE_GROUP(section, save, "sharpness_measure") ) {
       serialize_local_variance_map_options(group, save, opts.sharpness_measure);
@@ -2076,7 +2078,8 @@ static void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<Roo
 
 
 template<class RootObjectType>
-static void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType, c_frame_accumulation_options> & ctx)
+static void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType,
+    c_frame_accumulation_options> & ctx)
 {
   using S = c_frame_accumulation_options;
 
@@ -2084,6 +2087,7 @@ static void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<Roo
 
   ctlbind_expandable_group(ctls, "Drizzle Options...", "");
     ctlbind(ctls, "Drizzle scale:", ctx(&S::drizzle_scale));
+    ctlbind(ctls, "Drop scale:", ctx(&S::drizzle_drop_scale));
   ctlbind_end_group(ctls);
 
   ctlbind_expandable_group(ctls, "Sharpness measure", "");

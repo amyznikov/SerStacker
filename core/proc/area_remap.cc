@@ -55,7 +55,6 @@ static bool __areaRemap(cv::InputArray srcImage, const cv::Mat2f & rmap, cv::Out
 
   parallel_for(0, dst_rows, [=](const auto & range) {
 
-    //constexpr float drop_size = 1.f;
     const float half_drop = 0.5f * drop_size;
     const float half_acc_x = 0.5f * step_x;
     const float half_acc_y = 0.5f * step_y;
@@ -72,7 +71,9 @@ static bool __areaRemap(cv::InputArray srcImage, const cv::Mat2f & rmap, cv::Out
         const float py = p(1);
 
         // Boundary validity flag
+        // Zero weights for outsides of the interval [-0.5, size - 0.5]
         const bool in_bounds = (px >= -0.5f) & (px <= src_cols - 0.5f) & (py >= -0.5f) & (py <= src_rows - 0.5f);
+        const float valid_mask = in_bounds ? 1.0f : 0.0f;
 
         // 2x2 neighborhood: sx0 <= px < sx1, sy0 <= py < sy1
         const int sx0 = cvFloor(px), sy0 = cvFloor(py);
@@ -90,8 +91,6 @@ static bool __areaRemap(cv::InputArray srcImage, const cv::Mat2f & rmap, cv::Out
         const float ov_y0 = std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop));
         const float ov_y1 = std::max(0.0f, std::min(ay1, sy1 + half_drop) - std::max(ay0, sy1 - half_drop));
 
-        // Zero weights for outsides of the interval [-0.5, size - 0.5]
-        const float valid_mask = in_bounds ? 1.0f : 0.0f;
         const float wx0 = (sx0 >= 0) ? ov_x0 : 0.0f;
         const float wx1 = (sx1 < src_cols) ? ov_x1 : 0.0f;
         const float wy0 = (sy0 >= 0) ? (ov_y0 * valid_mask) : 0.0f;
@@ -214,11 +213,11 @@ static bool __areaRemap2_scalar_mask(cv::InputArray srcImage, cv::InputArray src
     return false;
   }
 
-  const float max_drop = 2.0f - std::max(step_x, step_y);
-  if ( drop_size <= 0.0f || drop_size > max_drop ) {
-    CF_ERROR("Invalid drop_size=%f (must be in (0, %f])", drop_size, max_drop);
-    return false;
-  }
+//  const float max_drop = 2.0f - std::max(step_x, step_y);
+//  if ( drop_size <= 0.0f || drop_size > max_drop ) {
+//    CF_ERROR("Invalid drop_size=%f (must be in (0, %f])", drop_size, max_drop);
+//    return false;
+//  }
 
   const uint8_t * const src_base = src.ptr();
   const size_t src_stride = src.step;
@@ -240,8 +239,6 @@ static bool __areaRemap2_scalar_mask(cv::InputArray srcImage, cv::InputArray src
     const float half_drop = 0.5f * drop_size;
     const float half_acc_x = 0.5f * step_x;
     const float half_acc_y = 0.5f * step_y;
-    //const float inv_pixel_area = 1.0f / (step_x * step_y);
-    constexpr float u8_scale = 1.0f;// / 255.0f;
 
     for ( int y = rbegin(range); y < rend(range); ++y ) {
 
@@ -255,6 +252,7 @@ static bool __areaRemap2_scalar_mask(cv::InputArray srcImage, cv::InputArray src
         const float py = p(1);
 
         const bool in_bounds = (px >= -0.5f) & (px <= src_cols - 0.5f) & (py >= -0.5f) & (py <= src_rows - 0.5f);
+        //const float valid_mask = in_bounds ? 1.0f : 0.0f;
 
         const int sx0 = cvFloor(px), sy0 = cvFloor(py);
         const int sx1 = sx0 + 1, sy1 = sy0 + 1;
@@ -269,11 +267,14 @@ static bool __areaRemap2_scalar_mask(cv::InputArray srcImage, cv::InputArray src
         const float ov_y0 = std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop));
         const float ov_y1 = std::max(0.0f, std::min(ay1, sy1 + half_drop) - std::max(ay0, sy1 - half_drop));
 
-        const float valid_mask = in_bounds ? 1.0f : 0.0f;
-        const float wx0 = (sx0 >= 0) ? ov_x0 : 0.0f;
-        const float wx1 = (sx1 < src_cols) ? ov_x1 : 0.0f;
-        const float wy0 = (sy0 >= 0) ? (ov_y0 * valid_mask) : 0.0f;
-        const float wy1 = (sy1 < src_rows) ? (ov_y1 * valid_mask) : 0.0f;
+        //  const float wx0 = (sx0 >= 0) ? ov_x0 : 0.0f;
+        //  const float wx1 = (sx1 < src_cols) ? ov_x1 : 0.0f;
+        //  const float wy0 = (sy0 >= 0) ? (ov_y0 * valid_mask) : 0.0f;
+        //  const float wy1 = (sy1 < src_rows) ? (ov_y1 * valid_mask) : 0.0f;
+        const float wx0 = in_bounds ? ov_x0 : 0.f;
+        const float wx1 = in_bounds ? ov_x1 : 0.f;
+        const float wy0 = in_bounds ? ov_y0 : 0.f;
+        const float wy1 = in_bounds ? ov_y1 : 0.f;
 
         float w00 = wy0 * wx0;
         float w01 = wy0 * wx1;
@@ -288,10 +289,10 @@ static bool __areaRemap2_scalar_mask(cv::InputArray srcImage, cv::InputArray src
         if ( src_mode == SrcMaskMode::U8C1 ) {
           const uint8_t * const m0 = srcm_base + iy0 * srcm_stride;
           const uint8_t * const m1 = srcm_base + iy1 * srcm_stride;
-          w00 *= m0[ix0] * u8_scale;
-          w01 *= m0[ix1] * u8_scale;
-          w10 *= m1[ix0] * u8_scale;
-          w11 *= m1[ix1] * u8_scale;
+          w00 *= m0[ix0];
+          w01 *= m0[ix1];
+          w10 *= m1[ix0];
+          w11 *= m1[ix1];
         }
         else if ( src_mode == SrcMaskMode::F32C1 ) {
           const float * const m0 = (const float *)(srcm_base + iy0 * srcm_stride);
@@ -325,10 +326,10 @@ static bool __areaRemap2_scalar_mask(cv::InputArray srcImage, cv::InputArray src
           dstm_row[x] = (in_bounds & (wsum > 0.0f)) ? 255 : 0;
         }
         else if ( dst_mode == DstMaskMode::F32C1 ) {
-          ((float *)dstm_row)[x] = wsum;// * inv_pixel_area;
+          ((float *)dstm_row)[x] = wsum;
         }
         else if ( dst_mode == DstMaskMode::F32CN ) {
-          const float cov = wsum;// * inv_pixel_area;
+          const float cov = wsum;;
           float * const out_m = ((float *)dstm_row) + x * cn;
           for ( int c = 0; c < cn; ++c ) {
             out_m[c] = cov;
@@ -375,11 +376,11 @@ static bool __areaRemap2_planar_mask(cv::InputArray srcImage, cv::InputArray src
     return false;
   }
 
-  const float max_drop = 2.0f - std::max(step_x, step_y);
-  if ( drop_size <= 0.0f || drop_size > max_drop ) {
-    CF_ERROR("Invalid drop_size=%f (must be in (0, %f])", drop_size, max_drop);
-    return false;
-  }
+//  const float max_drop = 2.0f - std::max(step_x, step_y);
+//  if ( drop_size <= 0.0f || drop_size > max_drop ) {
+//    CF_ERROR("Invalid drop_size=%f (must be in (0, %f])", drop_size, max_drop);
+//    return false;
+//  }
 
   const uint8_t * const src_base = src.ptr();
   const size_t src_stride = src.step;
@@ -401,7 +402,6 @@ static bool __areaRemap2_planar_mask(cv::InputArray srcImage, cv::InputArray src
     const float half_drop = 0.5f * drop_size;
     const float half_acc_x = 0.5f * step_x;
     const float half_acc_y = 0.5f * step_y;
-    //const float inv_pixel_area = 1.0f / (step_x * step_y);
 
     for ( int y = rbegin(range); y < rend(range); ++y ) {
 
@@ -415,26 +415,27 @@ static bool __areaRemap2_planar_mask(cv::InputArray srcImage, cv::InputArray src
         const float py = p(1);
 
         const bool in_bounds = (px >= -0.5f) & (px <= src_cols - 0.5f) & (py >= -0.5f) & (py <= src_rows - 0.5f);
+        //const float valid_mask = in_bounds ? 1.0f : 0.0f;
 
         const int sx0 = cvFloor(px), sy0 = cvFloor(py);
         const int sx1 = sx0 + 1, sy1 = sy0 + 1;
 
-        const float ax0 = px - half_acc_x;
-        const float ax1 = px + half_acc_x;
-        const float ay0 = py - half_acc_y;
-        const float ay1 = py + half_acc_y;
+        const float ax0 = px - half_acc_x, ax1 = px + half_acc_x;
+        const float ay0 = py - half_acc_y, ay1 = py + half_acc_y;
 
         const float ov_x0 = std::max(0.0f, std::min(ax1, sx0 + half_drop) - std::max(ax0, sx0 - half_drop));
         const float ov_x1 = std::max(0.0f, std::min(ax1, sx1 + half_drop) - std::max(ax0, sx1 - half_drop));
         const float ov_y0 = std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop));
         const float ov_y1 = std::max(0.0f, std::min(ay1, sy1 + half_drop) - std::max(ay0, sy1 - half_drop));
 
-        const float valid_mask = in_bounds ? 1.0f : 0.0f;
-        const float wx0 = (sx0 >= 0) ? ov_x0 : 0.0f;
-        const float wx1 = (sx1 < src_cols) ? ov_x1 : 0.0f;
-        const float wy0 = (sy0 >= 0) ? (ov_y0 * valid_mask) : 0.0f;
-        const float wy1 = (sy1 < src_rows) ? (ov_y1 * valid_mask) : 0.0f;
-
+        //  const float wx0 = (sx0 >= 0) ? ov_x0 : 0.0f;
+        //  const float wx1 = (sx1 < src_cols) ? ov_x1 : 0.0f;
+        //  const float wy0 = (sy0 >= 0) ? (ov_y0 * valid_mask) : 0.0f;
+        //  const float wy1 = (sy1 < src_rows) ? (ov_y1 * valid_mask) : 0.0f;
+        const float wx0 = in_bounds ? ov_x0 : 0.f;
+        const float wx1 = in_bounds ? ov_x1 : 0.f;
+        const float wy0 = in_bounds ? ov_y0 : 0.f;
+        const float wy1 = in_bounds ? ov_y1 : 0.f;
         const float g00 = wy0 * wx0;
         const float g01 = wy0 * wx1;
         const float g10 = wy1 * wx0;
@@ -478,7 +479,7 @@ static bool __areaRemap2_planar_mask(cv::InputArray srcImage, cv::InputArray src
         if ( dst_mode == DstMaskMode::F32CN ) {
           float * const out_m = ((float *)dstm_row) + x * cn;
           for ( int c = 0; c < cn; ++c ) {
-            out_m[c] = wsums[c];// * inv_pixel_area;
+            out_m[c] = wsums[c];;
           }
         }
         else if ( dst_mode == DstMaskMode::U8C1 ) {
@@ -527,10 +528,10 @@ static bool _areaRemap2(cv::InputArray srcImage, cv::InputArray srcMask, const c
 }
 
 bool areaRemap(cv::InputArray srcImage, cv::InputArray srcMask, const cv::Mat2f & rmap,
-    cv::OutputArray dstImage, cv::OutputArray dstMask, int mtype, float drop_size)
+    cv::OutputArray dstImage, cv::OutputArray dstMask, int mtype, double drop_size)
 {
   if ( srcMask.empty() && !dstMask.needed() ) {
-    return areaRemap(srcImage, rmap, dstImage, drop_size);
+    return areaRemap(srcImage, rmap, dstImage, float(drop_size));
   }
 
   if ( srcImage.empty() ) {
@@ -612,7 +613,7 @@ bool areaRemap(cv::InputArray srcImage, cv::InputArray srcMask, const cv::Mat2f 
 
   CV_DISPATCH(srcImage.depth(), _areaRemap2, srcImage, srcMask, rmap,
       dstImage, dstMask, src_mode, dst_mode,
-      out_mtype, drop_size);
+      out_mtype, float(drop_size));
 
   return false;
 }

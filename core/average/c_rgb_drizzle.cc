@@ -78,10 +78,17 @@ bool c_rgb_drizzle::add(cv::InputArray src, cv::InputArray mask)
     }
   }
 
-  if( !rgb_drizzle_accumulate(src, mask, _accumulator, _counter, _rmap, accScale) ) {
+  if( !rgb_drizzle_accumulate(src, mask, _accumulator, _counter, _rmap, accScale, 1.0 / accScale) ) {
     CF_ERROR("cfa_accumulate() fails");
     return false;
   }
+
+  if ( true ) {
+    double minv = 0, maxv = 0;
+    cv::minMaxLoc(_counter, &minv, &maxv);
+    CF_DEBUG("_counter: minv=%g maxv=%g", minv, maxv);
+  }
+
 
   ++_accumulated_frames;
   return true;

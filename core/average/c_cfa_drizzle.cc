@@ -127,7 +127,7 @@ bool c_cfa_drizzle::add(cv::InputArray src, cv::InputArray weights)
     }
   }
 
-  if ( !cfa_drizzle_accumulate(src, weights, _accumulator, _counter, _rmap, _cfa_lut, accScale) ) {
+  if( !cfa_drizzle_accumulate(src, weights, _accumulator, _counter, _rmap, _cfa_lut, 1.0 / accScale, accScale) ) {
     CF_ERROR("cfa_accumulate() fails");
     return false;
   }

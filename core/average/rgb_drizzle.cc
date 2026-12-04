@@ -82,9 +82,9 @@ void accumulate_pixel(float px, float py,
     const int src_channels)
 {
   constexpr bool has_input_weights = !std::is_void_v<_Tpw>;
+  constexpr float weps = std::numeric_limits<float>::min();
 
   const bool in_bounds = (px >= -0.5f) & (px <= src_cols - 0.5f) & (py >= -0.5f) & (py <= src_rows - 0.5f);
-  const float valid_mask = in_bounds ? 1.0f : 0.0f;
 
   const int sx0 = cvFloor(px), sy0 = cvFloor(py);
   const int sx1 = sx0 + 1, sy1 = sy0 + 1;
@@ -102,32 +102,33 @@ void accumulate_pixel(float px, float py,
 
   const float ax0 = px - half_src_step, ax1 = px + half_src_step;
   const float ay0 = py - half_src_step, ay1 = py + half_src_step;
-  const float wx0 = std::max(0.0f, std::min(ax1, sx0 + half_drop) - std::max(ax0, sx0 - half_drop));
-  const float wx1 = std::max(0.0f, std::min(ax1, sx1 + half_drop) - std::max(ax0, sx1 - half_drop));
-  const float wy0 = std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop)) * valid_mask;
-  const float wy1 = std::max(0.0f, std::min(ay1, sy1 + half_drop) - std::max(ay0, sy1 - half_drop)) * valid_mask;
+  const float wx0 = in_bounds ? std::max(0.0f, std::min(ax1, sx0 + half_drop) - std::max(ax0, sx0 - half_drop)) : 0.f;
+  const float wx1 = in_bounds ? std::max(0.0f, std::min(ax1, sx1 + half_drop) - std::max(ax0, sx1 - half_drop)) : 0.f;
+  const float wy0 = in_bounds ? std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop)) : 0.f;
+  const float wy1 = in_bounds ? std::max(0.0f, std::min(ay1, sy1 + half_drop) - std::max(ay0, sy1 - half_drop)) : 0.f;
 
   if constexpr ( !has_input_weights ) {
     const float w00 = wy0 * wx0;
     const float w01 = wy0 * wx1;
     const float w10 = wy1 * wx0;
     const float w11 = wy1 * wx1;
-    const float wsum = w00 + w01 + w10 + w11;
+    const float wsm = w00 + w01 + w10 + w11;
+    const float iws = wsm > weps ? 1.f / wsm : 0.f;
 
     if constexpr ( !_PerChannelCounter ) {
-      *cntrp += wsum;
+      *cntrp += wsm > weps;
       switch (src_channels) {
         case 1:
-          accp[0] += s00[0] * w00 + s01[0] * w01 + s10[0] * w10 + s11[0] * w11;
+          accp[0] += (s00[0] * w00 + s01[0] * w01 + s10[0] * w10 + s11[0] * w11) * iws;
           break;
         case 3:
-          accp[0] += s00[0] * w00 + s01[0] * w01 + s10[0] * w10 + s11[0] * w11;
-          accp[1] += s00[1] * w00 + s01[1] * w01 + s10[1] * w10 + s11[1] * w11;
-          accp[2] += s00[2] * w00 + s01[2] * w01 + s10[2] * w10 + s11[2] * w11;
+          accp[0] += (s00[0] * w00 + s01[0] * w01 + s10[0] * w10 + s11[0] * w11) * iws;
+          accp[1] += (s00[1] * w00 + s01[1] * w01 + s10[1] * w10 + s11[1] * w11) * iws;
+          accp[2] += (s00[2] * w00 + s01[2] * w01 + s10[2] * w10 + s11[2] * w11) * iws;
           break;
         default:
           for( int c = 0; c < src_channels; ++c ) {
-            accp[c] += s00[c] * w00 + s01[c] * w01 + s10[c] * w10 + s11[c] * w11;
+            accp[c] += (s00[c] * w00 + s01[c] * w01 + s10[c] * w10 + s11[c] * w11) * iws;
           }
           break;
       }
@@ -135,17 +136,17 @@ void accumulate_pixel(float px, float py,
     else { // cntr_channels == src_channels > 1
       switch (src_channels) {
         case 3:
-          cntrp[0] += wsum;
-          cntrp[1] += wsum;
-          cntrp[2] += wsum;
-          accp[0] += s00[0] * w00 + s01[0] * w01 + s10[0] * w10 + s11[0] * w11;
-          accp[1] += s00[1] * w00 + s01[1] * w01 + s10[1] * w10 + s11[1] * w11;
-          accp[2] += s00[2] * w00 + s01[2] * w01 + s10[2] * w10 + s11[2] * w11;
+          cntrp[0] += wsm > weps;
+          cntrp[1] += wsm > weps;
+          cntrp[2] += wsm > weps;
+          accp[0] += (s00[0] * w00 + s01[0] * w01 + s10[0] * w10 + s11[0] * w11) * iws;
+          accp[1] += (s00[1] * w00 + s01[1] * w01 + s10[1] * w10 + s11[1] * w11) * iws;
+          accp[2] += (s00[2] * w00 + s01[2] * w01 + s10[2] * w10 + s11[2] * w11) * iws;
           break;
         default:
           for( int c = 0; c < src_channels; ++c ) {
-            cntrp[c] += wsum;
-            accp[c] += s00[c] * w00 + s01[c] * w01 + s10[c] * w10 + s11[c] * w11;
+            cntrp[c] += wsm > weps;
+            accp[c] += (s00[c] * w00 + s01[c] * w01 + s10[c] * w10 + s11[c] * w11) * iws;
           }
           break;
       }
@@ -159,20 +160,22 @@ void accumulate_pixel(float px, float py,
     const float w01 = wy0 * wx1 * wm0[ix1];
     const float w10 = wy1 * wx0 * wm1[ix0];
     const float w11 = wy1 * wx1 * wm1[ix1];
-    *cntrp += (w00 + w01 + w10 + w11);
+    const float wsm = w00 + w01 + w10 + w11;
+    const float iws = wsm > weps ? 1.f / wsm : 0.f;
 
+    *cntrp += wsm > weps;
     switch (src_channels) {
       case 1:
-        accp[0] += s00[0] * w00 + s01[0] * w01 + s10[0] * w10 + s11[0] * w11;
+        accp[0] += (s00[0] * w00 + s01[0] * w01 + s10[0] * w10 + s11[0] * w11) * iws;
         break;
       case 3:
-        accp[0] += s00[0] * w00 + s01[0] * w01 + s10[0] * w10 + s11[0] * w11;
-        accp[1] += s00[1] * w00 + s01[1] * w01 + s10[1] * w10 + s11[1] * w11;
-        accp[2] += s00[2] * w00 + s01[2] * w01 + s10[2] * w10 + s11[2] * w11;
+        accp[0] += (s00[0] * w00 + s01[0] * w01 + s10[0] * w10 + s11[0] * w11) * iws;
+        accp[1] += (s00[1] * w00 + s01[1] * w01 + s10[1] * w10 + s11[1] * w11) * iws;
+        accp[2] += (s00[2] * w00 + s01[2] * w01 + s10[2] * w10 + s11[2] * w11) * iws;
         break;
       default:
         for( int c = 0; c < src_channels; ++c ) {
-          accp[c] += s00[c] * w00 + s01[c] * w01 + s10[c] * w10 + s11[c] * w11;
+          accp[c] += (s00[c] * w00 + s01[c] * w01 + s10[c] * w10 + s11[c] * w11) * iws;
         }
         break;
     }
@@ -194,13 +197,22 @@ void accumulate_pixel(float px, float py,
         const float w00_1 = b00 * m00[1], w01_1 = b01 * m01[1], w10_1 = b10 * m10[1], w11_1 = b11 * m11[1];
         const float w00_2 = b00 * m00[2], w01_2 = b01 * m01[2], w10_2 = b10 * m10[2], w11_2 = b11 * m11[2];
 
-        cntrp[0] += w00_0 + w01_0 + w10_0 + w11_0;
-        cntrp[1] += w00_1 + w01_1 + w10_1 + w11_1;
-        cntrp[2] += w00_2 + w01_2 + w10_2 + w11_2;
+        const float wsm_0 = w00_0 + w01_0 + w10_0 + w11_0;
+        const float iws_0 = wsm_0 > weps ? 1.f / wsm_0 : 0.f;
 
-        accp[0] += s00[0] * w00_0 + s01[0] * w01_0 + s10[0] * w10_0 + s11[0] * w11_0;
-        accp[1] += s00[1] * w00_1 + s01[1] * w01_1 + s10[1] * w10_1 + s11[1] * w11_1;
-        accp[2] += s00[2] * w00_2 + s01[2] * w01_2 + s10[2] * w10_2 + s11[2] * w11_2;
+        const float wsm_1 = w00_1 + w01_1 + w10_1 + w11_1;
+        const float iws_1 = wsm_1 > weps ? 1.f / wsm_1 : 0.f;
+
+        const float wsm_2 = w00_2 + w01_2 + w10_2 + w11_2;
+        const float iws_2 = wsm_2 > weps ? 1.f / wsm_2 : 0.f;
+
+        cntrp[0] += wsm_0 > weps;
+        cntrp[1] += wsm_1 > weps;
+        cntrp[2] += wsm_2 > weps;
+
+        accp[0] += (s00[0] * w00_0 + s01[0] * w01_0 + s10[0] * w10_0 + s11[0] * w11_0) * iws_0;
+        accp[1] += (s00[1] * w00_1 + s01[1] * w01_1 + s10[1] * w10_1 + s11[1] * w11_1) * iws_1;
+        accp[2] += (s00[2] * w00_2 + s01[2] * w01_2 + s10[2] * w10_2 + s11[2] * w11_2) * iws_2;
         break;
       }
       default:
@@ -209,8 +221,10 @@ void accumulate_pixel(float px, float py,
           const float w01 = b01 * m01[c];
           const float w10 = b10 * m10[c];
           const float w11 = b11 * m11[c];
-          cntrp[c] += w00 + w01 + w10 + w11;
-          accp[c] += s00[c] * w00 + s01[c] * w01 + s10[c] * w10 + s11[c] * w11;
+          const float wsm = w00 + w01 + w10 + w11;
+          const float iws = wsm > weps ? 1.f / wsm : 0.f;
+          cntrp[c] += wsm > weps;
+          accp[c] += (s00[c] * w00 + s01[c] * w01 + s10[c] * w10 + s11[c] * w11) * iws;
         }
         break;
     }
@@ -226,6 +240,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
     cv::InputArray _rmap,
     cv::InputArray weights,
     float accScale, // ratio of acc pixel size / src pixel size
+    float drop_size,
     const cv::Point & accTopLeft)
 {
   constexpr bool has_weights = !std::is_void_v<_Tpw>;
@@ -352,7 +367,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
 
   parallel_for(accValidRect.y, accValidRect.y + accValidRect.height, [=](const auto & range) {
 
-    const float half_drop = 1.f * src_step;
+    const float half_drop = 0.5f * drop_size;
     const float half_src_step = 0.5f * src_step;
     const float offset_x = 0.5f * src_step - 0.5f;
     const float offset_y = 0.5f * src_step - 0.5f;
@@ -469,6 +484,7 @@ static bool _rgb_drizzle_dispatch_weights(cv::InputArray src,
     cv::InputArray rmap,
     cv::InputArray weights,
     float accScale, // ratio of acc pixel size / src pixel size
+    float drop_size,
     const cv::Point & accTopLeft)
 {
   const int src_channels = src.channels();
@@ -476,10 +492,10 @@ static bool _rgb_drizzle_dispatch_weights(cv::InputArray src,
 
   if( weights.empty() ) {
     if( cntr_channels == 1 ) {
-      return _rgb_drizzle_core<_Tp, void, false>(src, acc, cntr, rmap, weights, accScale, accTopLeft);
+      return _rgb_drizzle_core<_Tp, void, false>(src, acc, cntr, rmap, weights, accScale, drop_size, accTopLeft);
     }
     if( cntr_channels == src_channels ) {
-      return _rgb_drizzle_core<_Tp, void, true>(src, acc, cntr, rmap, weights, accScale, accTopLeft);
+      return _rgb_drizzle_core<_Tp, void, true>(src, acc, cntr, rmap, weights, accScale, drop_size, accTopLeft);
     }
     CF_ERROR("Bad cntr channels: %d. Must be 1 or src_channels=%d", cntr_channels, src_channels);
     return false;
@@ -488,9 +504,9 @@ static bool _rgb_drizzle_dispatch_weights(cv::InputArray src,
   if( wmap_channels == 1 && cntr_channels == 1 ) {
     switch (weights.type()) {
       case CV_8UC1:
-        return _rgb_drizzle_core<_Tp, uint8_t, false>(src, acc, cntr, rmap, weights, accScale, accTopLeft);
+        return _rgb_drizzle_core<_Tp, uint8_t, false>(src, acc, cntr, rmap, weights, accScale, drop_size, accTopLeft);
       case CV_32FC1:
-        return _rgb_drizzle_core<_Tp, float, false>(src, acc, cntr, rmap, weights, accScale, accTopLeft);
+        return _rgb_drizzle_core<_Tp, float, false>(src, acc, cntr, rmap, weights, accScale, drop_size, accTopLeft);
       default:
         break;
     }
@@ -498,9 +514,9 @@ static bool _rgb_drizzle_dispatch_weights(cv::InputArray src,
   else if( wmap_channels == src_channels && cntr_channels == src_channels ) {
     switch (weights.depth()) {
       case CV_8U:
-        return _rgb_drizzle_core<_Tp, uint8_t, true>(src, acc, cntr, rmap, weights, accScale, accTopLeft);
+        return _rgb_drizzle_core<_Tp, uint8_t, true>(src, acc, cntr, rmap, weights, accScale, drop_size, accTopLeft);
       case CV_32F:
-        return _rgb_drizzle_core<_Tp, float, true>(src, acc, cntr, rmap, weights, accScale, accTopLeft);
+        return _rgb_drizzle_core<_Tp, float, true>(src, acc, cntr, rmap, weights, accScale, drop_size, accTopLeft);
       default:
         break;
     }
@@ -517,6 +533,7 @@ static bool _rgb_drizzle_dispatch_weights(cv::InputArray src,
 bool rgb_drizzle_accumulate(cv::InputArray src, cv::InputArray weights,
     cv::InputOutputArray acc, cv::InputOutputArray cntr,
     cv::InputArray rmap,
+    double drop_size,
     double accScale, // ratio of acc pixel size / src pixel size
     const cv::Point & accTopLeft)
 {
@@ -542,7 +559,7 @@ bool rgb_drizzle_accumulate(cv::InputArray src, cv::InputArray weights,
   }
 
   CV_DISPATCH(src.depth(), _rgb_drizzle_dispatch_weights,
-      src, acc, cntr, rmap, weights, float(accScale), accTopLeft);
+      src, acc, cntr, rmap, weights, float(accScale), float(drop_size), accTopLeft);
 
   CF_ERROR("APP BUG: BAD srcImage.depth()=%d", src.depth());
   return false;

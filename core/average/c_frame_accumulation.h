@@ -256,8 +256,8 @@ public:
 
   c_cfa_drizzle() = default;
 
-  c_cfa_drizzle(DRIZZLE_SCALE scale = DRIZZLE_SCALE_10x) :
-      _scale(scale)
+  c_cfa_drizzle(DRIZZLE_SCALE scale = DRIZZLE_SCALE_10x, double drop_scale = 1.0) :
+      _scale(scale), _drop_scale(drop_scale)
   {
   }
 
@@ -285,6 +285,16 @@ public:
   DRIZZLE_SCALE scale() const
   {
     return _scale;
+  }
+
+  void set_drop_scale(double v)
+  {
+    _drop_scale = v;
+  }
+
+  double drop_scale() const
+  {
+    return _drop_scale;
   }
 
   void set_remap(const cv::Mat2f & rmap)
@@ -349,6 +359,7 @@ protected:
   cv::Mat3f _accumulator;
   cv::Mat3f _counter;
   cv::Mat2f _rmap;
+  double _drop_scale = 1.0;
   COLORID _colorid = COLORID_UNKNOWN;
   DRIZZLE_SCALE _scale = DRIZZLE_SCALE_10x;
 };
@@ -365,8 +376,8 @@ public:
 
   c_rgb_drizzle() = default;
 
-  c_rgb_drizzle(DRIZZLE_SCALE scale = DRIZZLE_SCALE_10x) :
-      _scale(scale)
+  c_rgb_drizzle(DRIZZLE_SCALE scale = DRIZZLE_SCALE_10x, double drop_scale = 1.0) :
+      _scale(scale), _drop_scale(drop_scale)
   {
   }
 
@@ -381,6 +392,16 @@ public:
   DRIZZLE_SCALE scale() const
   {
     return _scale;
+  }
+
+  void set_drop_scale(double v)
+  {
+    _drop_scale = v;
+  }
+
+  double drop_scale() const
+  {
+    return _drop_scale;
   }
 
   void set_remap(const cv::Mat2f & rmap)
@@ -442,6 +463,7 @@ protected:
   cv::Mat _accumulator;
   cv::Mat _counter;
   cv::Mat2f _rmap;
+  double _drop_scale = 1.0;
   DRIZZLE_SCALE _scale = DRIZZLE_SCALE_10x;
 };
 
@@ -456,8 +478,8 @@ public:
 
   c_wa_drizzle() = default;
 
-  c_wa_drizzle(DRIZZLE_SCALE scale = DRIZZLE_SCALE_10x) :
-      _scale(scale)
+  c_wa_drizzle(DRIZZLE_SCALE scale = DRIZZLE_SCALE_10x, double drop_scale = 1.0) :
+      _scale(scale), _drop_scale(drop_scale)
   {
   }
 
@@ -472,6 +494,16 @@ public:
   DRIZZLE_SCALE scale() const
   {
     return _scale;
+  }
+
+  void set_drop_scale(double v)
+  {
+    _drop_scale = v;
+  }
+
+  double drop_scale() const
+  {
+    return _drop_scale;
   }
 
   void set_remap(const cv::Mat2f & rmap)
@@ -534,6 +566,7 @@ protected:
   cv::Mat _accumulator;
   cv::Mat _counter;
   cv::Mat2f _rmap, _scaled_rmap;
+  double _drop_scale = 1.0;
   DRIZZLE_SCALE _scale = DRIZZLE_SCALE_10x;
 };
 

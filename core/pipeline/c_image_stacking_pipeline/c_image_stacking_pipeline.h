@@ -46,6 +46,7 @@ struct c_frame_accumulation_options
 {
   enum frame_accumulation_method accumulation_method = frame_accumulation_weighted_average;
   DRIZZLE_SCALE drizzle_scale = DRIZZLE_SCALE_10x;
+  double drizzle_drop_scale = 1.0;
   c_local_variance_map_options sharpness_measure;
   c_laplacian_pyramid_focus_stacking::options fs;
 };

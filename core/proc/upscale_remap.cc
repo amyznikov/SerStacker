@@ -54,6 +54,7 @@ bool upscaleRemap(cv::InputArray _srcmap, cv::OutputArray _dstmap, const cv::Siz
 
     for ( int x = 0; x < dstSize.width; ++x ) {
       const float fx = (float(x) + 0.5f) * scale_x - 0.5f;
+      //const float fx = float(x) * scale_x;
       const int xc = cvFloor(fx + 0.5f);
       const float dx = fx - xc; // [-0.5, 0.5]
 
@@ -96,6 +97,7 @@ bool upscaleRemap(cv::InputArray _srcmap, cv::OutputArray _dstmap, const cv::Siz
       cv::Vec2f * __restrict dstp = (cv::Vec2f *)(dst_base + y * dst_stride);
 
       const float fy = (float(y) + 0.5f) * scale_y - 0.5f;
+      //const float fy = float(y) * scale_y;
       const int yc = cvFloor(fy + 0.5f);
       const float dy = fy - yc; // [-0.5, 0.5]
 

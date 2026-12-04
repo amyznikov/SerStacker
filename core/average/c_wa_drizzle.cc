@@ -25,13 +25,14 @@
 
 
 
-bool c_wa_drizzle::add(cv::InputArray src, cv::InputArray mask)
+bool c_wa_drizzle::add(cv::InputArray src, cv::InputArray _mask)
 {
   const int src_channels = src.channels();
-  const int msk_channels = mask.empty() ? 1 : mask.channels();
+  const int msk_channels = _mask.empty() ? 1 : _mask.channels();
 
   const cv::Size srcSize = src.size();
   cv::Size dstSize;
+  double accScale = 1.0;
 
   switch (_scale) {
     case DRIZZLE_SCALE_10x:
@@ -40,18 +41,22 @@ bool c_wa_drizzle::add(cv::InputArray src, cv::InputArray mask)
     case DRIZZLE_SCALE_15x:
       dstSize.width = srcSize.width * 3 / 2;
       dstSize.height = srcSize.height * 3 / 2;
+      accScale = 1.5f;
       break;
     case DRIZZLE_SCALE_20x:
       dstSize.width = srcSize.width * 2;
       dstSize.height = srcSize.height * 2;
+      accScale = 2.0f;
       break;
     case DRIZZLE_SCALE_30x:
       dstSize.width = srcSize.width * 3;
       dstSize.height = srcSize.height * 3;
+      accScale = 3.0f;
       break;
     case DRIZZLE_SCALE_40x:
       dstSize.width = srcSize.width * 4;
       dstSize.height = srcSize.height * 4;
+      accScale = 4.0f;
       break;
 
     default:
@@ -76,17 +81,24 @@ bool c_wa_drizzle::add(cv::InputArray src, cv::InputArray mask)
     }
   }
 
+  cv::Mat mask = _mask.getMat();
+//  if ( !_mask.empty() ) {
+//    if ( _mask.depth() == CV_32F ) {
+//      mask = _mask.getMat();
+//    }
+//    else {
+//      _mask.getMat().convertTo(mask, CV_32F);
+//    }
+//  }
 
   cv::Mat remapped_src, remapped_weights;
   if ( _rmap.empty() ) {
     remapped_src = src.getMat();
     if ( !mask.empty() ) {
-      remapped_weights = mask.getMat();
+      remapped_weights = mask;//.getMat();
     }
   }
   else {
-
-#if 1
     cv::Mat current_remap;
     if ( _scale == DRIZZLE_SCALE_10x ) {
       current_remap = _rmap;
@@ -95,25 +107,10 @@ bool c_wa_drizzle::add(cv::InputArray src, cv::InputArray mask)
       upscaleRemap(_rmap, _scaled_rmap, dstSize);
       current_remap = _scaled_rmap;
     }
-    if( !areaRemap(src, mask, current_remap, remapped_src, remapped_weights, -1, 0.5f) ) {
+    if( !areaRemap(src, mask, current_remap, remapped_src, remapped_weights, -1, 1.0 / accScale) ) {
       CF_ERROR("areaRemap() fails");
       return false;
     }
-#else
-    cv::Mat current_remap;
-    if ( _scale == DRIZZLE_SCALE_10x ) {
-      current_remap = _rmap;
-    }
-    else {
-      upscaleRemap(_rmap, _scaled_rmap, dstSize);
-      current_remap = _scaled_rmap;
-    }
-    cv::remap(src, remapped_src, current_remap, cv::noArray(), cv::INTER_CUBIC, cv::BORDER_REFLECT101);
-    if ( !mask.empty() ) {
-      const int interpolation = (mask.depth() == CV_8U) ? cv::INTER_NEAREST : cv::INTER_LINEAR;
-      cv::remap(mask, remapped_weights, current_remap, cv::noArray(), interpolation, cv::BORDER_CONSTANT);
-    }
-#endif
   }
 
   if ( !weighted_average_update(remapped_src, remapped_weights, _accumulator, _counter) ) {

@@ -81,7 +81,7 @@ void accumulate_cfa_pixel(float px, float py,
   constexpr bool has_input_weights = !std::is_void_v<_Tpw>;
 
   const bool in_bounds = (px >= -0.5f) & (px <= cfa_cols - 0.5f) & (py >= -0.5f) & (py <= cfa_rows - 0.5f);
-  const float valid_mask = in_bounds ? 1.0f : 0.0f;
+  //const float valid_mask = in_bounds ? 1.0f : 0.0f;
 
   // 2x2 neighborhood: sx0 <= px < sx1, sy0 <= py < sy1
   const int sx0 = cvFloor(px), sy0 = cvFloor(py);
@@ -104,10 +104,10 @@ void accumulate_cfa_pixel(float px, float py,
   const float ay0 = py - half_src_step, ay1 = py + half_src_step;
 
   // 1D intersections for 2x2
-  const float wx0 = std::max(0.0f, std::min(ax1, sx0 + half_drop) - std::max(ax0, sx0 - half_drop));
-  const float wx1 = std::max(0.0f, std::min(ax1, sx1 + half_drop) - std::max(ax0, sx1 - half_drop));
-  const float wy0 = std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop)) * valid_mask;
-  const float wy1 = std::max(0.0f, std::min(ay1, sy1 + half_drop) - std::max(ay0, sy1 - half_drop)) * valid_mask;
+  const float wx0 = in_bounds ? std::max(0.0f, std::min(ax1, sx0 + half_drop) - std::max(ax0, sx0 - half_drop)) : 0.f;
+  const float wx1 = in_bounds ? std::max(0.0f, std::min(ax1, sx1 + half_drop) - std::max(ax0, sx1 - half_drop)) : 0.f;
+  const float wy0 = in_bounds ? std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop)) : 0.f;
+  const float wy1 = in_bounds ? std::max(0.0f, std::min(ay1, sy1 + half_drop) - std::max(ay0, sy1 - half_drop)) : 0.f;
 
   float w00 = wy0 * wx0;
   float w01 = wy0 * wx1;
@@ -142,6 +142,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
     cv::InputArray _rmap,
     const int cfa_lookup[2][2],
     float accScale, // ratio of acc pixel size / src pixel size
+    float drop_size,
     const cv::Point & accTopLeft)
 {
   constexpr bool has_weights = !std::is_void_v<_Tpw>;
@@ -235,7 +236,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
         { cfa_lookup[1][0], cfa_lookup[1][1] }
     };
 
-    const float half_drop = 0.5f * src_step;
+    const float half_drop = 0.5f * drop_size;
     const float half_src_step = 0.5f * src_step;
     const float offset_x = 0.5f * src_step - 0.5f;
     const float offset_y = 0.5f * src_step - 0.5f;
@@ -350,11 +351,12 @@ static bool _cfa_accumulate_dispatch_weights(cv::InputArray cfa_image, cv::Input
     cv::InputArray rmap,
     const int cfa_lookup[2][2],
     float accScale, // ratio of acc pixel size / src pixel size
+    float drop_size,
     const cv::Point & accTopLeft)
 {
   if ( weights.empty() ) {
     return _cfa_accumulate_core<_Tp, void>(cfa_image, weights, _acc, _cntr, rmap, cfa_lookup,
-        accScale, accTopLeft);
+        accScale, drop_size, accTopLeft);
   }
 
   if ( weights.size() != cfa_image.size() ) {
@@ -365,9 +367,9 @@ static bool _cfa_accumulate_dispatch_weights(cv::InputArray cfa_image, cv::Input
 
   switch ( weights.type() ) {
     case CV_8UC1:
-      return _cfa_accumulate_core<_Tp, uint8_t>(cfa_image, weights, _acc, _cntr, rmap, cfa_lookup, accScale, accTopLeft);
+      return _cfa_accumulate_core<_Tp, uint8_t>(cfa_image, weights, _acc, _cntr, rmap, cfa_lookup, accScale, drop_size, accTopLeft);
     case CV_32FC1:
-      return _cfa_accumulate_core<_Tp, float>(cfa_image, weights, _acc, _cntr, rmap, cfa_lookup, accScale, accTopLeft);
+      return _cfa_accumulate_core<_Tp, float>(cfa_image, weights, _acc, _cntr, rmap, cfa_lookup, accScale, drop_size, accTopLeft);
     default:
       break;
   }
@@ -382,6 +384,7 @@ bool cfa_drizzle_accumulate(cv::InputArray cfa_image, cv::InputArray weights,
     cv::InputOutputArray _acc, cv::InputOutputArray _cntr,
     cv::InputArray _rmap,
     const int cfa_lut[2][2],
+    double drop_size,
     double accScale, // ratio of acc pixel size / src pixel size
     const cv::Point & accTopleft)
 {
@@ -416,7 +419,7 @@ bool cfa_drizzle_accumulate(cv::InputArray cfa_image, cv::InputArray weights,
 
   CV_DISPATCH(cfa_image.depth(), _cfa_accumulate_dispatch_weights,
       cfa_image, weights, _acc, _cntr, _rmap, cfa_lut,
-      float(accScale), accTopleft);
+      float(accScale), float(drop_size),  accTopleft);
 
   CF_ERROR("APP BUG: BAD cfa_image.depth()=%d encountered in cfa_accumulate()", cfa_image.depth());
   return false;

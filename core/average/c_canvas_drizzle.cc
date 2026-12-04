@@ -400,13 +400,13 @@ bool c_canvas_drizzle::add(cv::InputArray _src, cv::InputArray _weights,
 
   switch (_opts.method) {
     case CANVAS_RGB_DRIZZLE:
-      if( !rgb_drizzle_accumulate(_src, _weights, _accumulator, _cntr, _rmap, accScale, accTopLeft) ) {
+      if( !rgb_drizzle_accumulate(_src, _weights, _accumulator, _cntr, _rmap, 1./accScale, accScale, accTopLeft) ) {
         CF_ERROR("rgb_drizzle_accumulate() fails");
         return false;
       }
       break;
     case CANVAS_CFA_DRIZZLE:
-      if( !cfa_drizzle_accumulate(_src, _weights, _accumulator, _cntr, _rmap, _cfa_lut, accScale, accTopLeft) ) {
+      if( !cfa_drizzle_accumulate(_src, _weights, _accumulator, _cntr, _rmap, _cfa_lut, 1./accScale, accScale, accTopLeft) ) {
         CF_ERROR("cfa_drizzle_accumulate() fails");
         return false;
       }

@@ -20,6 +20,6 @@ bool areaRemap(cv::InputArray srcImage, const cv::Mat2f & rmap,
 bool areaRemap(cv::InputArray srcImage, cv::InputArray srcMask, const cv::Mat2f & rmap,
     cv::OutputArray dstImage, cv::OutputArray dstMask,
     int mtype = -1,
-    float drop_size = 1.0f);
+    double drop_size = 1.0);
 
 #endif /* __area_remap_h__ */

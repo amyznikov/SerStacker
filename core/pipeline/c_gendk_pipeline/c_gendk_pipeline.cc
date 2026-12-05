@@ -32,6 +32,29 @@ static std::string createTimestamp()
       year, month, day, hour, min, sec);
 }
 
+static const char * depth2suffix(int depth)
+{
+  switch(depth)
+  {
+    case CV_8U: return ".8U";
+    case CV_8S:return ".8S";
+    case CV_16U:return ".16U";
+    case CV_16S:return ".16S";
+    case CV_32S:return ".32S";
+    case CV_32F:return ".32F";
+    case CV_64F:return ".64F";
+    case CV_16F:return ".16F";
+#if CV_VERSION_MAJOR >= 5
+    case CV_16BF:return ".16BF";
+    case CV_Bool:return ".Bool";
+    case CV_64U:return ".64U";
+    case CV_64S:return ".64S";
+    case CV_32U:return ".32U";
+#endif
+  }
+
+  return "";
+}
 
 c_gendk_pipeline::c_gendk_pipeline(const std::string & name,
     const c_input_sequence::sptr & input_sequence) :
@@ -74,6 +97,8 @@ bool c_gendk_pipeline::serialize(c_config_setting settings, bool save)
   if( (section = SERIALIZE_GROUP(settings, save, "output_options")) ) {
     SERIALIZE_OPTION(section, save, _output_options, output_directory);
     SERIALIZE_OPTION(section, save, _output_options, output_file_name);
+    SERIALIZE_OPTION(section, save, _output_options, save_normalized);
+    SERIALIZE_OPTION(section, save, _output_options, save_raw);
     SERIALIZE_OPTION(section, save, _output_options, append_timestamp);
     SERIALIZE_OPTION(section, save, _output_options, append_imagesize);
   }
@@ -98,6 +123,8 @@ const c_ctlist<c_gendk_pipeline> & c_gendk_pipeline::getcontrols()
         [&, ctx = ctx(&this_class::_output_options)]() {
           ctlbind(ctls, as_base<c_image_processing_pipeline_output_options>(ctx));
           ctlbind(ctls, "output file name:", CTL_CONTEXT(ctx, output_file_name));
+          ctlbind(ctls, "save normalized:", CTL_CONTEXT(ctx, save_normalized));
+          ctlbind(ctls, "save raw:", CTL_CONTEXT(ctx, save_raw));
           ctlbind(ctls, "append timestamp:", CTL_CONTEXT(ctx, append_timestamp));
           ctlbind(ctls, "append imagesize:", CTL_CONTEXT(ctx, append_imagesize));
         });
@@ -128,7 +155,7 @@ bool c_gendk_pipeline::copy_parameters(const base::sptr & dst) const
   return true;
 }
 
-std::string c_gendk_pipeline::generate_output_file_name(const cv::Mat & avgimg) const
+std::string c_gendk_pipeline::generate_output_file_name(const cv::Mat & avgimg, const std::string & ssuffix) const
 {
   std::string output_file_name =
       _output_options.output_file_name;
@@ -141,11 +168,12 @@ std::string c_gendk_pipeline::generate_output_file_name(const cv::Mat & avgimg) 
 
   if( output_file_name.empty() ) {
     output_file_name =
-        ssprintf("%s/%s%s%s.fits",
+        ssprintf("%s/%s%s%s%s.fits",
             _output_path.c_str(),
             csequence_name(),
+            ts.c_str(),
             imgsz.c_str(),
-            ts.c_str());
+            ssuffix.c_str());
   }
   else {
 
@@ -168,11 +196,12 @@ std::string c_gendk_pipeline::generate_output_file_name(const cv::Mat & avgimg) 
     }
 
     output_file_name =
-        ssprintf("%s/%s%s%s%s",
+        ssprintf("%s/%s%s%s%s%s",
             path.c_str(),
             name.c_str(),
-            imgsz.c_str(),
             ts.c_str(),
+            imgsz.c_str(),
+            ssuffix.c_str(),
             suffix.c_str());
   }
 
@@ -257,6 +286,8 @@ bool c_gendk_pipeline::run_pipeline()
   int input_depth = -1;
 
   cv::Mat _current_image, _current_mask;
+  int last_bpp = 0;
+  int last_depth = -1;
 
   _processed_frames = 0;
   _accumulated_frames = 0;
@@ -274,6 +305,9 @@ bool c_gendk_pipeline::run_pipeline()
     if( canceled() ) {
       break;
     }
+
+    last_bpp = _input_sequence->bpp();
+    last_depth = _current_image.depth();
 
     if( !_average.add(_current_image, _current_mask) ) {
       CF_ERROR("_average.add() fails.\n");
@@ -299,15 +333,41 @@ bool c_gendk_pipeline::run_pipeline()
       return false;
     }
 
+//    bool save_normalized = true;
 
-    const std::string outfilename =
-        generate_output_file_name(avgimage);
+    if ( _output_options.save_raw ) {
+      cv::Mat dk;
+      if ( last_depth >= 0 && last_depth != avgimage.depth() ) {
+        avgimage.convertTo(dk, last_depth);
+      }
+      else {
+        dk = avgimage;
+      }
 
-    CF_DEBUG("Saving %s ...", outfilename.c_str());
+      const std::string outfilename =
+          generate_output_file_name(avgimage, depth2suffix(dk.depth()));
 
-    if( !save_image(avgimage, cv::noArray(), outfilename) ) {
-      CF_ERROR("save_image() fails for %s", outfilename.c_str());
-      return false;
+      CF_DEBUG("Saving %s ...", outfilename.c_str());
+
+      if( !save_image(dk, cv::noArray(), outfilename) ) {
+        CF_ERROR("save_image() fails for %s", outfilename.c_str());
+        return false;
+      }
+    }
+
+    if( _output_options.save_normalized && last_bpp > 0 ) {
+      cv::Mat dk;
+      cv::multiply(avgimage, cv::Scalar::all(1. / ((1U << last_bpp) - 1U)), dk);
+
+      const std::string outfilename =
+          generate_output_file_name(avgimage, std::string(".normalized") + depth2suffix(dk.depth()));
+
+      CF_DEBUG("Saving %s ...", outfilename.c_str());
+
+      if( !save_image(dk, cv::noArray(), outfilename) ) {
+        CF_ERROR("save_image() fails for %s", outfilename.c_str());
+        return false;
+      }
     }
   }
 

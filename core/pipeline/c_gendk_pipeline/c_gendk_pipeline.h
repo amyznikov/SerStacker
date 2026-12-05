@@ -25,6 +25,8 @@ struct c_gendk_pipeline_output_options:
   std::string output_file_name;
   bool append_timestamp = true;
   bool append_imagesize = true;
+  bool save_raw = true;
+  bool save_normalized = true;
 };
 
 class c_gendk_pipeline :
@@ -49,7 +51,7 @@ protected:
   bool run_pipeline() override;
   void cleanup_pipeline() override;
   bool get_display_image(cv::OutputArray display_frame, cv::OutputArray display_mask) override;
-  std::string generate_output_file_name(const cv::Mat & avgimg) const;
+  std::string generate_output_file_name(const cv::Mat & avgimg, const std::string & suffix) const;
 
 protected:
   c_gendk_pipeline_input_options _input_options;

@@ -49,7 +49,6 @@ struct c_canvas_drizzle_options {
   } cfa;
 
   struct interpolate_options {
-    cv::InterpolationFlags method = cv::INTER_LINEAR;
   } interpolate;
 };
 
@@ -61,7 +60,6 @@ static inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_cont
   ctlbind(ctls, "Method:",  ctx(&S::method), "");
   ctlbind(ctls, "Scale:",  ctx(&S::scale), "");
   ctlbind(ctls, "Drop size:",  ctx(&S::drop_size), "");
-  ctlbind(ctls, "interpolate:",  CTL_CONTEXT(ctx, interpolate.method), "");
 }
 
 bool serialize_canvas_drizzle_options(c_config_setting section, bool save,

@@ -188,7 +188,7 @@ bool c_image_stacking_pipeline_base::read_input_frame(const c_input_sequence::sp
 
       if( output_image.depth() != CV_32F ) {
         output_image.convertTo(output_image, CV_32F,
-            1. / ((1 << input_sequence->bpp())));
+            1. / ((1U << input_sequence->bpp())-1U));
       }
 
       //      CF_DEBUG("darkbayer: %dx%d channels=%d depth=%d",
@@ -210,7 +210,7 @@ bool c_image_stacking_pipeline_base::read_input_frame(const c_input_sequence::sp
 
       if( output_image.depth() != CV_32F ) {
         output_image.convertTo(output_image, CV_32F,
-            1. / ((1 << input_sequence->bpp())));
+            1. / ((1 << input_sequence->bpp())-1U));
       }
 
       cv::multiply(output_image, _flatbayer,
@@ -261,7 +261,7 @@ bool c_image_stacking_pipeline_base::read_input_frame(const c_input_sequence::sp
       }
       else {
         output_image.convertTo(_raw_bayer_image, CV_32F,
-            1. / ((1 << input_sequence->bpp())));
+            1. / ((1U << input_sequence->bpp())-1U));
       }
     }
 
@@ -339,7 +339,7 @@ bool c_image_stacking_pipeline_base::read_input_frame(const c_input_sequence::sp
 
   if( output_image.depth() != CV_32F ) {
     output_image.convertTo(output_image, CV_32F,
-        1. / ((1 << input_sequence->bpp())));
+        1. / ((1U << input_sequence->bpp())-1U));
   }
 
 

@@ -21,6 +21,7 @@
 #endif
 #endif // ALWAYS_INLINE
 
+// TODO: Add jac
 template<class _Tp1, int cn>
 static bool __areaRemap(cv::InputArray srcImage, const cv::Mat2f & rmap, cv::OutputArray dstImage, float drop_size)
 {
@@ -146,7 +147,7 @@ static bool _areaRemap(cv::InputArray srcImage, const cv::Mat2f & rmap, cv::Outp
   return false;
 }
 
-bool areaRemap(cv::InputArray srcImage, const cv::Mat2f & rmap, cv::OutputArray dstImage, float drop_size)
+bool areaRemap(cv::InputArray srcImage, const cv::Mat2f & rmap, cv::OutputArray dstImage, double dropSize)
 {
   if ( srcImage.empty() ) {
     CF_ERROR("Empty input image");
@@ -161,7 +162,7 @@ bool areaRemap(cv::InputArray srcImage, const cv::Mat2f & rmap, cv::OutputArray 
     return false;
   }
 
-  CV_DISPATCH(srcImage.depth(), _areaRemap, srcImage, rmap, dstImage, drop_size);
+  CV_DISPATCH(srcImage.depth(), _areaRemap, srcImage, rmap, dstImage, float(dropSize));
 
   return false;
 }
@@ -183,6 +184,7 @@ enum class DstMaskMode {
 
 } // namespace
 
+// TODO: Add jac
 template<class _Tp1, int cn>
 static bool __areaRemap2_scalar_mask(cv::InputArray srcImage, cv::InputArray srcMask, const cv::Mat2f & rmap,
     cv::OutputArray dstImage, cv::OutputArray dstMask,
@@ -329,7 +331,7 @@ static bool __areaRemap2_scalar_mask(cv::InputArray srcImage, cv::InputArray src
           ((float *)dstm_row)[x] = wsum;
         }
         else if ( dst_mode == DstMaskMode::F32CN ) {
-          const float cov = wsum;;
+          const float cov = wsum;
           float * const out_m = ((float *)dstm_row) + x * cn;
           for ( int c = 0; c < cn; ++c ) {
             out_m[c] = cov;
@@ -347,6 +349,7 @@ static bool __areaRemap2_scalar_mask(cv::InputArray srcImage, cv::InputArray src
   return true;
 }
 
+// TODO: Add jac
 template<class _Tp1, int cn>
 static bool __areaRemap2_planar_mask(cv::InputArray srcImage, cv::InputArray srcMask, const cv::Mat2f & rmap,
     cv::OutputArray dstImage, cv::OutputArray dstMask,
@@ -428,10 +431,6 @@ static bool __areaRemap2_planar_mask(cv::InputArray srcImage, cv::InputArray src
         const float ov_y0 = std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop));
         const float ov_y1 = std::max(0.0f, std::min(ay1, sy1 + half_drop) - std::max(ay0, sy1 - half_drop));
 
-        //  const float wx0 = (sx0 >= 0) ? ov_x0 : 0.0f;
-        //  const float wx1 = (sx1 < src_cols) ? ov_x1 : 0.0f;
-        //  const float wy0 = (sy0 >= 0) ? (ov_y0 * valid_mask) : 0.0f;
-        //  const float wy1 = (sy1 < src_rows) ? (ov_y1 * valid_mask) : 0.0f;
         const float wx0 = in_bounds ? ov_x0 : 0.f;
         const float wx1 = in_bounds ? ov_x1 : 0.f;
         const float wy0 = in_bounds ? ov_y0 : 0.f;
@@ -479,7 +478,7 @@ static bool __areaRemap2_planar_mask(cv::InputArray srcImage, cv::InputArray src
         if ( dst_mode == DstMaskMode::F32CN ) {
           float * const out_m = ((float *)dstm_row) + x * cn;
           for ( int c = 0; c < cn; ++c ) {
-            out_m[c] = wsums[c];;
+            out_m[c] = wsums[c];
           }
         }
         else if ( dst_mode == DstMaskMode::U8C1 ) {
@@ -527,11 +526,12 @@ static bool _areaRemap2(cv::InputArray srcImage, cv::InputArray srcMask, const c
   return false;
 }
 
+// TODO: Add jac
 bool areaRemap(cv::InputArray srcImage, cv::InputArray srcMask, const cv::Mat2f & rmap,
-    cv::OutputArray dstImage, cv::OutputArray dstMask, int mtype, double drop_size)
+    cv::OutputArray dstImage, cv::OutputArray dstMask, int mtype, double dropSize)
 {
   if ( srcMask.empty() && !dstMask.needed() ) {
-    return areaRemap(srcImage, rmap, dstImage, float(drop_size));
+    return areaRemap(srcImage, rmap, dstImage, float(dropSize));
   }
 
   if ( srcImage.empty() ) {
@@ -613,7 +613,7 @@ bool areaRemap(cv::InputArray srcImage, cv::InputArray srcMask, const cv::Mat2f 
 
   CV_DISPATCH(srcImage.depth(), _areaRemap2, srcImage, srcMask, rmap,
       dstImage, dstMask, src_mode, dst_mode,
-      out_mtype, float(drop_size));
+      out_mtype, float(dropSize));
 
   return false;
 }

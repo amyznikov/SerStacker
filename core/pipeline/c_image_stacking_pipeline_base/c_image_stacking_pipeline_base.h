@@ -49,7 +49,7 @@ protected:
 protected:
   bool read_input_frame(const c_input_sequence::sptr & input_sequence,
       const c_image_stacking_pipeline_base_input_options & input_options,
-      cv::Mat & output_image, cv::Mat & output_mask,
+      cv::Mat & output_image, cv::Mat & output_mask, COLORID & output_colorid,
       bool is_external_master_frame,
       bool save_raw_bayer);
 

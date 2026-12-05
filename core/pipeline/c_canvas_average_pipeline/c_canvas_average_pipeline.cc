@@ -580,7 +580,7 @@ bool c_canvas_average_pipeline::initialize_pipeline()
 //  }
 
   //_average.setCanvasSize(_registration_options.canvasSize);
-  _drizzle.set_options(_average_options.drizzle);
+  _drizzle.setup(_average_options.drizzle);
 
   const bool enable_registration =
       _registration_options.enable_phase_correlate ||
@@ -653,8 +653,9 @@ bool c_canvas_average_pipeline::run_pipeline()
       continue;
     }
 
+    COLORID colorid = COLORID_UNKNOWN;
     fOK = read_input_frame(_input_sequence, _input_options,
-        _current_image, _current_mask,
+        _current_image, _current_mask, colorid,
         false,
         false);
 
@@ -878,10 +879,11 @@ bool c_canvas_average_pipeline::process_current_frame()
     cv::Mat2f rmap;
     cv::Rect accbox;
 
-    if ( !_drizzle.get_reference_crop(reference_image, reference_binary_mask, accbox)) {
-      CF_ERROR("_average.compute() fails");
-      return !canceled();
-    }
+    // FIXME: _drizzle.get_reference_crop
+//    if ( !_drizzle.get_reference_crop(reference_image, reference_binary_mask, accbox)) {
+//      CF_ERROR("_average.compute() fails");
+//      return !canceled();
+//    }
 
     const cv::Rect bbox(0, 0, reference_image.cols, reference_image.rows);
     if( bbox.empty() ) {
@@ -1280,11 +1282,11 @@ bool c_canvas_average_pipeline::process_current_frame()
 //      CF_ERROR("average_add() fails");
 //      return false;
 //    }
-
-    if( !_drizzle.add(_current_image, current_weights, rmap, newCanvasBox.tl()) ) {
-      CF_ERROR("average_add() fails");
-      return false;
-    }
+// FIXME: _drizzle.add
+//    if( !_drizzle.add(_current_image, current_weights, rmap, newCanvasBox.tl()) ) {
+//      CF_ERROR("average_add() fails");
+//      return false;
+//    }
   }
 
   if ( false) {
@@ -1429,7 +1431,7 @@ bool c_canvas_average_pipeline::flush_substack_frame()
       }
 
       // Accumulator must be reset every substack_frames.
-      _drizzle.reset();
+      _drizzle.clear();
     }
   }
 

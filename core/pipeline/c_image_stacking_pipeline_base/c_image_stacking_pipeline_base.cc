@@ -147,7 +147,7 @@ void c_image_stacking_pipeline_base::cleanup_pipeline()
 
 bool c_image_stacking_pipeline_base::read_input_frame(const c_input_sequence::sptr & input_sequence,
     const c_image_stacking_pipeline_base_input_options & input_options,
-    cv::Mat & output_image, cv::Mat & output_mask,
+    cv::Mat & output_image, cv::Mat & output_mask, COLORID & output_colorid,
     bool is_external_master_frame,
     bool save_raw_bayer)
 {
@@ -162,6 +162,7 @@ bool c_image_stacking_pipeline_base::read_input_frame(const c_input_sequence::sp
   }
 
   const enum COLORID colorid = input_sequence->colorid();
+  output_colorid = colorid;
 
 
   if ( true ) {
@@ -253,13 +254,6 @@ bool c_image_stacking_pipeline_base::read_input_frame(const c_input_sequence::sp
 
   if ( is_bayer_pattern(colorid) ) {
 
-//    if ( true ) {
-//      double minv, maxv;
-//      cv::minMaxLoc(output_image, &minv, &maxv);
-//      CF_DEBUG("bpp=%d output_image.depth=%d minv=%g maxv=%g",
-//          input_sequence->bpp(), output_image.depth(), minv, maxv);
-//    }
-
     if ( save_raw_bayer ) {
       _raw_bayer_colorid = colorid;
       if( output_image.depth() == CV_32F ) {
@@ -271,17 +265,32 @@ bool c_image_stacking_pipeline_base::read_input_frame(const c_input_sequence::sp
       }
     }
 
+    if ( input_options.debayer_method != DEBAYER_DISABLE) {
 
-//    if ( true ) {
-//      double minv, maxv;
-//      cv::minMaxLoc(_raw_bayer_image, &minv, &maxv);
-//      CF_DEBUG("bpp=%d _raw_bayer_image.depth=%d minv=%g maxv=%g",
-//          input_sequence->bpp(), _raw_bayer_image.depth(), minv, maxv);
-//    }
+      if( !debayer(output_image, output_image, colorid, input_options.debayer_method) ) {
+        CF_ERROR("debayer() fails");
+        return false;
+      }
 
-    if( !debayer(output_image, output_image, colorid, input_options.debayer_method) ) {
-      CF_ERROR("debayer() fails");
-      return false;
+      switch (input_options.debayer_method)
+      {
+        case DEBAYER_NN:       // Use OpenCV nearest-neighboor interpolation with cv::demosaicing()
+        case DEBAYER_NN2:     // SerStacker nearest-neighboor interpolation with nninterpolate()
+        case DEBAYER_VNG:      // Use OpenCV VNG interpolation with cv::demosaicing()
+        case DEBAYER_EA:       // Use OpenCV EA (edge aware) interpolation with cv::demosaicing()
+        case DEBAYER_SP:       // 2x2 pixel binning
+        case DEBAYER_MATRIX:   // Don't debayer but create BGR color bayer matrix image
+          output_colorid = COLORID_BGR;
+          break;
+
+        case DEBAYER_PLANE_0: // Extract individual planes as monochrome images
+        case DEBAYER_PLANE_1:
+        case DEBAYER_PLANE_2:
+        case DEBAYER_PLANE_3:
+        case DEBAYER_AVGBP: // Average 4 bayer planes into single-chanel image of twice less resolution
+          output_colorid = COLORID_MONO;
+          break;
+      }
     }
   }
 

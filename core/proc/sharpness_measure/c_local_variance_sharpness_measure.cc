@@ -249,7 +249,7 @@ double compute_local_variance_map(cv::InputArray image, const c_local_variance_m
   // Add some minimal feasible weight to the map for totally flat areas
   cv::add(M, 1. / 32768., M);
 
-  if ( returnFullResoltionMap && G.size() != image.size() ) {
+  if ( returnFullResoltionMap && M.size() != image.size() ) {
     upscale_local_variance_map(M, image.size());
   }
 

@@ -8,7 +8,6 @@
 #include <core/proc/pixtype.h>
 #include <core/proc/run-loop.h>
 #include <core/proc/reduce_channels.h>
-//#include <core/ssprintf.h>
 #include <core/debug.h>
 
 #ifndef ALWAYS_INLINE

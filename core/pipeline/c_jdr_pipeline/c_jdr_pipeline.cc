@@ -727,6 +727,7 @@ bool c_jdr_pipeline::run_pipeline()
     }
 
     cv::Mat current_master_frame, current_master_mask, current_master_ff;
+    COLORID current_colorid = COLORID_UNKNOWN;
 
     for ( int i = start_frame_index; i < end_frame_index; ++i ) {
 
@@ -745,7 +746,7 @@ bool c_jdr_pipeline::run_pipeline()
         break;
       }
 
-      if ( !read_input_frame(_input_sequence, _input_options, current_master_frame, current_master_mask, false, false) ) {
+      if ( !read_input_frame(_input_sequence, _input_options, current_master_frame, current_master_mask, current_colorid, false, false) ) {
         CF_ERROR("read_input_frame(_input_sequence->current_pos()=%d) fails", _input_sequence->current_pos());
         return false;
       }
@@ -890,8 +891,9 @@ bool c_jdr_pipeline::create_reference_frame()
   }
 
   cv::Mat master_frame, master_mask;
+  COLORID current_colorid = COLORID_UNKNOWN;
 
-  if ( !read_input_frame(master_sequence, _input_options, master_frame, master_mask, is_external_master_file, false) ) {
+  if ( !read_input_frame(master_sequence, _input_options, master_frame, master_mask, current_colorid, is_external_master_file, false) ) {
     CF_ERROR("read_input_frame() fails");
     return false;
   }
@@ -1004,6 +1006,7 @@ bool c_jdr_pipeline::create_reference_frame()
     _processed_frames = 0;
     _accumulated_frames = 0;
     _total_frames = end_frame_index - start_frame_index;
+    COLORID current_colorid = COLORID_UNKNOWN;
 
     for ( int i = start_frame_index; i < end_frame_index; ++i, ++_processed_frames, on_frame_processed() ) {
 
@@ -1013,7 +1016,7 @@ bool c_jdr_pipeline::create_reference_frame()
         continue;
       }
 
-      if ( !read_input_frame(master_sequence, _input_options, current_frame, current_mask, is_external_master_file, false) ) {
+      if ( !read_input_frame(master_sequence, _input_options, current_frame, current_mask, current_colorid, is_external_master_file, false) ) {
         CF_ERROR("read_input_frame(master_sequence->current_pos()=%d) fails", master_sequence->current_pos());
         return false;
       }
@@ -1252,6 +1255,7 @@ bool c_jdr_pipeline::derotate_and_average_frames(int start_frame_index, int end_
   cv::Mat current_frame, current_mask, current_ff;
   cv::Mat1f current_weights;//, current_wmap, reference_wmap;
   cv::Mat2f rmap;
+  COLORID current_colorid = COLORID_UNKNOWN;
 
   _processed_frames = 0;
   _accumulated_frames = 0;
@@ -1273,7 +1277,7 @@ bool c_jdr_pipeline::derotate_and_average_frames(int start_frame_index, int end_
       continue;
     }
 
-    if ( !read_input_frame(_input_sequence, _input_options, current_frame, current_mask, false, false) ) {
+    if ( !read_input_frame(_input_sequence, _input_options, current_frame, current_mask, current_colorid, false, false) ) {
       CF_ERROR("read_input_frame(_input_sequence->current_pos()=%d) fails", _input_sequence->current_pos());
       return false;
     }

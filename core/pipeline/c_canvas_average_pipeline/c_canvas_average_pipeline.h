@@ -14,6 +14,7 @@
 #include <core/proc/sharpness_measure/c_local_variance_sharpness_measure.h>
 #include <core/improc/c_image_processor.h>
 #include <core/average/c_frame_accumulation.h>
+#include <core/average/c_canvas_drizzle.h>
 #include <core/settings/opencv_settings.h>
 
 struct c_canvas_average_input_options:

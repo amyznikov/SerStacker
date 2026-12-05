@@ -625,6 +625,7 @@ bool c_sdr_pipeline::run_pipeline()
       CF_DEBUG("start_frame_index=%d end_frame_index=%d / %d", start_frame_index, end_frame_index, input_sequence_size);
 
       cv::Mat current_frame, current_mask;
+      COLORID current_colorid = COLORID_UNKNOWN;
 
       for ( int i = start_frame_index; i < end_frame_index; ++i ) {
 
@@ -643,7 +644,7 @@ bool c_sdr_pipeline::run_pipeline()
           break;
         }
 
-        if ( !read_input_frame(_input_sequence, _input_options, current_frame, current_mask, false, false) ) {
+        if ( !read_input_frame(_input_sequence, _input_options, current_frame, current_mask, current_colorid, false, false) ) {
           CF_ERROR("read_input_frame(_input_sequence->current_pos()=%d) fails", _input_sequence->current_pos());
           return false;
         }
@@ -688,6 +689,7 @@ bool c_sdr_pipeline::create_reference_frame()
   int master_frame_index = -1;
   bool is_external_master_file = false;
   std::string master_filename;
+  COLORID current_colorid = COLORID_UNKNOWN;
 
   c_input_sequence::sptr master_sequence =
       select_master_source(_reference_frame_options.master_selection,
@@ -745,7 +747,7 @@ bool c_sdr_pipeline::create_reference_frame()
     return false;
   }
 
-  if ( !read_input_frame(master_sequence, _input_options, _master_frame, _master_mask, is_external_master_file, false) ) {
+  if ( !read_input_frame(master_sequence, _input_options, _master_frame, _master_mask, current_colorid, is_external_master_file, false) ) {
     CF_ERROR("read_input_frame() fails");
     return false;
   }
@@ -818,6 +820,7 @@ bool c_sdr_pipeline::create_reference_frame()
     cv::Mat current_frame, current_grayscale_frame;
     cv::Mat current_mask;
     cv::Mat2f rmap;
+    COLORID current_colorid = COLORID_UNKNOWN;
 
     c_ecch ecch(transform.get(), _reference_frame_options.generate_opts.ecch_opts);
 
@@ -865,7 +868,7 @@ bool c_sdr_pipeline::create_reference_frame()
         continue;
       }
 
-      if ( !read_input_frame(master_sequence, _input_options, current_frame, current_mask, is_external_master_file, false) ) {
+      if ( !read_input_frame(master_sequence, _input_options, current_frame, current_mask, current_colorid, is_external_master_file, false) ) {
         CF_ERROR("read_input_frame(master_sequence->current_pos()=%d) fails", master_sequence->current_pos());
         return false;
       }
@@ -1131,6 +1134,7 @@ bool c_sdr_pipeline::derotate_and_average_frames(int start_frame_index,  int end
   cv::Mat current_mask;
   cv::Mat1f current_weights;
   cv::Mat2f rmap;
+  COLORID current_colorid = COLORID_UNKNOWN;
 
   if ( _reference_frame.channels() == 1 ) {
     grayscale_frame = _reference_frame;
@@ -1161,7 +1165,7 @@ bool c_sdr_pipeline::derotate_and_average_frames(int start_frame_index,  int end
       continue;
     }
 
-    if ( !read_input_frame(_input_sequence, _input_options, current_frame, current_mask, false, false) ) {
+    if ( !read_input_frame(_input_sequence, _input_options, current_frame, current_mask, current_colorid, false, false) ) {
       CF_ERROR("read_input_frame(_input_sequence->current_pos()=%d) fails", _input_sequence->current_pos());
       return false;
     }

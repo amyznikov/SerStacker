@@ -70,7 +70,7 @@ static void generate_xtabs(const int grid_width, const int dst_width, const floa
 
 template<class _Tp, class _Tpw>
 static ALWAYS_INLINE
-void accumulate_cfa_pixel(float px, float py,
+void accumulate_cfa_pixel(float px, float py, const float jac_det,
     const int cfa_cols, const int cfa_rows,
     const float half_drop, const float half_src_step,
     const uint8_t * __restrict cfa_base, const size_t cfa_stride,
@@ -81,7 +81,6 @@ void accumulate_cfa_pixel(float px, float py,
   constexpr bool has_input_weights = !std::is_void_v<_Tpw>;
 
   const bool in_bounds = (px >= -0.5f) & (px <= cfa_cols - 0.5f) & (py >= -0.5f) & (py <= cfa_rows - 0.5f);
-  //const float valid_mask = in_bounds ? 1.0f : 0.0f;
 
   // 2x2 neighborhood: sx0 <= px < sx1, sy0 <= py < sy1
   const int sx0 = cvFloor(px), sy0 = cvFloor(py);
@@ -109,15 +108,14 @@ void accumulate_cfa_pixel(float px, float py,
   const float wy0 = in_bounds ? std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop)) : 0.f;
   const float wy1 = in_bounds ? std::max(0.0f, std::min(ay1, sy1 + half_drop) - std::max(ay0, sy1 - half_drop)) : 0.f;
 
-  float w00 = wy0 * wx0;
-  float w01 = wy0 * wx1;
-  float w10 = wy1 * wx0;
-  float w11 = wy1 * wx1;
+  float w00 = wy0 * wx0 * jac_det;
+  float w01 = wy0 * wx1 * jac_det;
+  float w10 = wy1 * wx0 * jac_det;
+  float w11 = wy1 * wx1 * jac_det;
 
   if constexpr ( has_input_weights ) {
     const _Tpw * const __restrict wm0 = (const _Tpw *)(wmap_base + iy0 * wmap_stride);
     const _Tpw * const __restrict wm1 = (const _Tpw *)(wmap_base + iy1 * wmap_stride);
-
     w00 *= wm0[ix0];
     w01 *= wm0[ix1];
     w10 *= wm1[ix0];
@@ -255,7 +253,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
       if ( !rmap_base ) { // no remap
         for ( int lx = local_x0; lx < local_x1; ++lx, ++accp, ++cntrp ) {
           const float rmap_x = lx * src_step + offset_x;
-          accumulate_cfa_pixel<_Tp, _Tpw>(rmap_x, rmap_y, cfa_cols, cfa_rows,
+          accumulate_cfa_pixel<_Tp, _Tpw>(rmap_x, rmap_y, 1.f, cfa_cols, cfa_rows,
               half_drop, half_src_step,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,
@@ -291,7 +289,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
           const cv::Vec2f v2 = rmp2[x0] * t.wx0 + rmp2[x1] * t.wx1 + rmp2[x2] * t.wx2;
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
-          accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], cfa_cols, cfa_rows,
+          accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], 1.f, cfa_cols, cfa_rows,
               half_drop, half_src_step,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,
@@ -311,7 +309,16 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
           const cv::Vec2f v2 = *(p2 + 0) * t.wx0 + *(p2 + 1) * t.wx1 + *(p2 + 2) * t.wx2;
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
-          accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], cfa_cols, cfa_rows,
+          // Analytical derivatives of a quadratic B-spline with respect to the nodes in rmap:
+          // d/dx of the B-spline weights: wx0' = -(0.5 - dx), wx1' = -2*dx, wx2' = (0.5 + dx)
+          // But an even simpler and faster is to use the difference between the
+          // outer nodes of the B-spline: (p[2] - p[0]) * 0.5f:
+          // |det(J)| = |dx/du * dy/dv - dx/dv * dy/du|
+          const cv::Vec2f d_gx = 0.5f * ((p0[2] - p0[0]) * wy0 + (p1[2] - p1[0]) * wy1 + (p2[2] - p2[0]) * wy2);
+          const cv::Vec2f d_gy = 0.5f * (v2 - v0);
+          const float jac_det = std::abs(d_gx[0] * d_gy[1] - d_gx[1] * d_gy[0]);
+
+          accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], jac_det, cfa_cols, cfa_rows,
               half_drop, half_src_step,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,
@@ -331,7 +338,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
           const cv::Vec2f v2 = rmp2[x0] * t.wx0 + rmp2[x1] * t.wx1 + rmp2[x2] * t.wx2;
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
-          accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], cfa_cols, cfa_rows,
+          accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], 1.f, cfa_cols, cfa_rows,
               half_drop, half_src_step,
               cfa_base, cfa_stride,
               wmap_base, wmap_stride,

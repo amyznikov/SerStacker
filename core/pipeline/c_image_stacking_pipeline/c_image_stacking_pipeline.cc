@@ -1013,8 +1013,6 @@ bool c_image_stacking_pipeline::create_reference_frame(const c_input_sequence::s
 
     _frame_registration.reset();
     _drizzle.release();
-    //    _flow_accumulation.reset();
-    //    _frame_accumulation.reset();
 
     if( master_options.unsharp_sigma > 0 && master_options.unsharp_alpha > 0 ) {
 
@@ -1078,7 +1076,6 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
 
   CF_DEBUG("TOTAL_FRAMES=%d", _total_frames);
   int curpos;
-  //bool need_reset_reference_frame = false;
 
   for ( ; _processed_frames < _total_frames; ++_processed_frames, on_frame_processed() ) {
 
@@ -1382,55 +1379,6 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
       /////////////////
 
       current_remap = _frame_registration->current_remap();
-
-      if ( !current_remap.empty() ) {
-
-//        _frame_registration->custom_remap(current_remap,
-//            current_frame, current_frame,
-//            current_weights, current_weights,
-//            registration_options.interpolation,
-//            _generating_master_frame ? ECC_BORDER_REFLECT101 : registration_options.border_mode,
-//            registration_options.border_value);
-//
-//        if ( canceled() ) {
-//          set_status_msg("canceled");
-//          break;
-//        }
-//
-//        if( _image_processing_options.aligned_image_processor ) {
-//          if( !_image_processing_options.aligned_image_processor->process(current_frame, current_mask) ) {
-//            CF_ERROR("aligned_image_processor->process() fails");
-//            return false;
-//          }
-//          if( canceled() ) {
-//            set_status_msg("canceled");
-//            break;
-//          }
-//        }
-//
-//        if( _output_options.save_aligned_frames || _output_options.save_aligned_weights ) {
-//          if( !save_aligned_video(current_frame, current_weights, input_sequence->current_pos() - 1) ) {
-//            CF_ERROR("save_aligned_frame() fails");
-//            return false;
-//          }
-//          if( canceled() ) {
-//            set_status_msg("canceled");
-//            break;
-//          }
-//        }
-//
-//        if( _output_options.save_eccflow_frames ) {
-//          if( !save_eccflow_video(curpos) ) {
-//            CF_ERROR("save_eccflow_video() fails");
-//            return false;
-//          }
-//
-//          if( canceled() ) {
-//            set_status_msg("canceled");
-//            break;
-//          }
-//        }
-      }
     }
 
     /////////////////////////////////////////////////////////////////////////////////
@@ -1449,6 +1397,9 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
     /////////////////////////////////////////////////////////////////////////////////
 
     if ( accumulation.enabled ) {
+
+      // accumulation.drizzle.canvasMode;
+
 
       if ( is_bayer_accumulate ) {
         _drizzle.set_colorid(_raw_bayer_colorid);
@@ -1516,27 +1467,6 @@ void c_image_stacking_pipeline::compute_relative_weights(const cv::Mat & wc, con
   }
 
 }
-
-
-//double c_image_stacking_pipeline::compute_image_noise(const cv::Mat & image, const cv::Mat & mask,
-//    color_channel_type channel)
-//{
-//  INSTRUMENT_REGION("");
-//
-//  double estimated_noise_level;
-//
-//  if ( image.channels() == 1 ) {
-//    estimated_noise_level = estimate_noise(image, cv::noArray(), mask)[0];
-//  }
-//  else {
-//    cv::Mat tmp;
-//    extract_channel(image, tmp, cv::noArray(), cv::noArray(), channel >= 0 ? channel : color_channel_gray, -1, false);
-//    estimated_noise_level = estimate_noise(tmp, cv::noArray(), mask)[0];
-//  }
-//
-//  return estimated_noise_level;
-//}
-
 
 //static bool remap2optflow(cv::InputArray src, cv::OutputArray dst)
 //{

@@ -226,11 +226,10 @@ void accumulate_pixel(float px, float py, const float jac_det,
 
 
 template<class _Tp, class _Tpw, bool _PerChannelCounter>
-static bool _rgb_drizzle_core(cv::InputArray _src_image,
+static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
     cv::InputOutputArray _acc,
     cv::InputOutputArray _cntr,
     cv::InputArray _rmap,
-    cv::InputArray weights,
     float drop_size,
     float accScale, // ratio of acc pixel size / src pixel size
     const cv::Point & accTopLeft)
@@ -480,10 +479,9 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image,
 }
 
 template<class _Tp>
-static bool _rgb_drizzle_dispatch_weights(cv::InputArray src,
+static bool _rgb_drizzle_dispatch_weights(cv::InputArray src, cv::InputArray weights,
     cv::InputOutputArray acc, cv::InputOutputArray cntr,
     cv::InputArray rmap,
-    cv::InputArray weights,
     float dropSize,
     float accScale, // ratio of acc pixel size / src pixel size
     const cv::Point & accTopLeft)
@@ -493,10 +491,10 @@ static bool _rgb_drizzle_dispatch_weights(cv::InputArray src,
 
   if( weights.empty() ) {
     if( cntr_channels == 1 ) {
-      return _rgb_drizzle_core<_Tp, void, false>(src, acc, cntr, rmap, weights, dropSize, accScale, accTopLeft);
+      return _rgb_drizzle_core<_Tp, void, false>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
     }
     if( cntr_channels == src_channels ) {
-      return _rgb_drizzle_core<_Tp, void, true>(src, acc, cntr, rmap, weights, dropSize, accScale, accTopLeft);
+      return _rgb_drizzle_core<_Tp, void, true>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
     }
     CF_ERROR("Bad cntr channels: %d. Must be 1 or src_channels=%d", cntr_channels, src_channels);
     return false;
@@ -505,9 +503,9 @@ static bool _rgb_drizzle_dispatch_weights(cv::InputArray src,
   if( wmap_channels == 1 && cntr_channels == 1 ) {
     switch (weights.type()) {
       case CV_8UC1:
-        return _rgb_drizzle_core<_Tp, uint8_t, false>(src, acc, cntr, rmap, weights, dropSize, accScale, accTopLeft);
+        return _rgb_drizzle_core<_Tp, uint8_t, false>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
       case CV_32FC1:
-        return _rgb_drizzle_core<_Tp, float, false>(src, acc, cntr, rmap, weights, dropSize, accScale, accTopLeft);
+        return _rgb_drizzle_core<_Tp, float, false>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
       default:
         break;
     }
@@ -515,9 +513,9 @@ static bool _rgb_drizzle_dispatch_weights(cv::InputArray src,
   else if( wmap_channels == src_channels && cntr_channels == src_channels ) {
     switch (weights.depth()) {
       case CV_8U:
-        return _rgb_drizzle_core<_Tp, uint8_t, true>(src, acc, cntr, rmap, weights, dropSize, accScale, accTopLeft);
+        return _rgb_drizzle_core<_Tp, uint8_t, true>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
       case CV_32F:
-        return _rgb_drizzle_core<_Tp, float, true>(src, acc, cntr, rmap, weights, dropSize, accScale, accTopLeft);
+        return _rgb_drizzle_core<_Tp, float, true>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
       default:
         break;
     }
@@ -560,7 +558,7 @@ bool rgb_drizzle_accumulate(cv::InputArray src, cv::InputArray weights,
   }
 
   CV_DISPATCH(src.depth(), _rgb_drizzle_dispatch_weights,
-      src, acc, cntr, rmap, weights, float(dropSize), float(accScale), accTopLeft);
+      src, weights, acc, cntr, rmap, float(dropSize), float(accScale), accTopLeft);
 
   CF_ERROR("APP BUG: BAD srcImage.depth()=%d", src.depth());
   return false;

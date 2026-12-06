@@ -707,18 +707,18 @@ bool c_canvas_average_pipeline::run_pipeline()
   return fOK;
 }
 
-static cv::Rect computeReferenceBBox(const c_image_transform::sptr & transform,
-    const cv::Size & current_image_size)
+static cv::Rect computeNewBoundingBox(const c_image_transform::sptr & current_transform,
+    const cv::Size & current_src_image_size)
 {
   const std::vector<cv::Point2f> current_image_corners = {
       cv::Point2f(0, 0),
-      cv::Point2f(current_image_size.width, 0),
-      cv::Point2f(current_image_size.width, current_image_size.height),
-      cv::Point2f(0, current_image_size.height)
+      cv::Point2f(current_src_image_size.width, 0),
+      cv::Point2f(current_src_image_size.width, current_src_image_size.height),
+      cv::Point2f(0, current_src_image_size.height)
   };
 
   std::vector<cv::Point2f> ref_corners;
-  transform->forward_remap(current_image_corners, ref_corners);
+  current_transform->forward_remap(current_image_corners, ref_corners);
   return cv::minAreaRect(ref_corners).boundingRect();
 }
 
@@ -880,10 +880,10 @@ bool c_canvas_average_pipeline::process_current_frame()
     cv::Rect accbox;
 
     // FIXME: _drizzle.get_reference_crop
-//    if ( !_drizzle.get_reference_crop(reference_image, reference_binary_mask, accbox)) {
-//      CF_ERROR("_average.compute() fails");
-//      return !canceled();
-//    }
+    if ( !_drizzle.getReferenceCrop(reference_image, reference_binary_mask, accbox)) {
+      CF_ERROR("_average.compute() fails");
+      return !canceled();
+    }
 
     const cv::Rect bbox(0, 0, reference_image.cols, reference_image.rows);
     if( bbox.empty() ) {
@@ -1175,7 +1175,7 @@ bool c_canvas_average_pipeline::process_current_frame()
         }
       }
 
-      /* Following will compute/update the _image_transform parameters as the _ecch
+      /* Followed will compute/update the _image_transform parameters as the _ecch
        * holds active pointer to the current _image_transform
        */
       _ecch.set_reference_image(reference_grayscale_image, reference_binary_mask);
@@ -1213,7 +1213,7 @@ bool c_canvas_average_pipeline::process_current_frame()
     }
 
     const cv::Rect rbox = accbox;
-    const cv::Rect newReferenceBBox = computeReferenceBBox(_image_transform, _current_image.size());
+    const cv::Rect newReferenceBBox = computeNewBoundingBox(_image_transform, _current_image.size());
 
     CF_DEBUG("[F %d] rbox: {x=%d y=%d w=%d h=%d}", _input_sequence->current_pos() - 1,
         rbox.x, rbox.y,
@@ -1282,11 +1282,11 @@ bool c_canvas_average_pipeline::process_current_frame()
 //      CF_ERROR("average_add() fails");
 //      return false;
 //    }
-// FIXME: _drizzle.add
-//    if( !_drizzle.add(_current_image, current_weights, rmap, newCanvasBox.tl()) ) {
-//      CF_ERROR("average_add() fails");
-//      return false;
-//    }
+
+    if( !_drizzle.add(_current_image, current_weights, rmap, newCanvasBox.tl()) ) {
+      CF_ERROR("average_add() fails");
+      return false;
+    }
   }
 
   if ( false) {

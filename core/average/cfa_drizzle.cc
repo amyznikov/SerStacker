@@ -23,6 +23,7 @@
 
 namespace {
 
+// Precompute pixel weights and the boundaries for Quadratic B-spline interpolation on rmap grid
 struct XTap {
   int x0;
   float wx0;

@@ -26,6 +26,19 @@
 #endif
 #endif // ALWAYS_INLINE
 
+
+template<>
+const c_enum_member * members_of<CANVAS_MODE>()
+{
+  static const c_enum_member members[] = {
+      { CANVAS_MODE_FIXED, "FIXED", "" },
+      { CANVAS_MODE_TRACKING, "TRACKING", "" },
+      { CANVAS_MODE_MOSAIC, "MOSAIC", "" },
+      { CANVAS_MODE_FIXED } // default, must be last
+  };
+  return members;
+}
+
 template<>
 const c_enum_member * members_of<DRIZZLE_METHOD>()
 {
@@ -37,8 +50,7 @@ const c_enum_member * members_of<DRIZZLE_METHOD>()
       { DRIZZLE_INTERPOLATE_AREA, "INTERPOLATE_AREA", "" },
       { DRIZZLE_INTERPOLATE_LANCZOS4, "INTERPOLATE_LANCZOS4", "" },
       { DRIZZLE_INTERPOLATE_NEAREST, "INTERPOLATE_NEAREST", "" },
-
-      { DRIZZLE_RGB}
+      { DRIZZLE_RGB}  // default, must be last
   };
   return members;
 }
@@ -52,7 +64,7 @@ const c_enum_member * members_of<DRIZZLE_SCALE>()
       { DRIZZLE_SCALE_20x, "DRIZZLE_x2.0", "" },
       { DRIZZLE_SCALE_30x, "DRIZZLE_x3.0", "" },
       { DRIZZLE_SCALE_40x, "DRIZZLE_x4.0", "" },
-      { DRIZZLE_SCALE_10x}
+      { DRIZZLE_SCALE_10x} // default, must be last
   };
   return members;
 }
@@ -127,9 +139,32 @@ double c_canvas_drizzle::getAccScale(DRIZZLE_SCALE scale)
   return 0.0;
 }
 
+int c_canvas_drizzle::getGridStep(DRIZZLE_SCALE scale)
+{
+  switch (scale) {
+    case DRIZZLE_SCALE_15x: return 3;
+    case DRIZZLE_SCALE_20x: return 2;
+    case DRIZZLE_SCALE_30x: return 3;
+    case DRIZZLE_SCALE_40x: return 4;
+  }
+  return 1;
+}
+
+int c_canvas_drizzle::scaleMargin(int v) const
+{
+  switch (_opts.drizzleScale) {
+    case DRIZZLE_SCALE_10x: return v;
+    case DRIZZLE_SCALE_15x: return v * 3 / 2;
+    case DRIZZLE_SCALE_20x: return v * 2;
+    case DRIZZLE_SCALE_30x: return v * 3;
+    case DRIZZLE_SCALE_40x: return v * 4;
+  }
+  return v;
+}
+
 inline cv::Point c_canvas_drizzle::scalePoint(const cv::Point & p) const
 {
-  switch (_opts.scale) {
+  switch (_opts.drizzleScale) {
     case DRIZZLE_SCALE_10x: return p;
     case DRIZZLE_SCALE_15x: return cv::Point(p.x * 3 / 2, p.y * 3 / 2);
     case DRIZZLE_SCALE_20x: return cv::Point(p.x * 2, p.y * 2);
@@ -141,7 +176,7 @@ inline cv::Point c_canvas_drizzle::scalePoint(const cv::Point & p) const
 
 inline cv::Size c_canvas_drizzle::scaleSize(const cv::Size & size) const
 {
-  switch (_opts.scale) {
+  switch (_opts.drizzleScale) {
     case DRIZZLE_SCALE_10x: return size;
     case DRIZZLE_SCALE_15x: return cv::Size(size.width * 3 / 2, size.height * 3 / 2);
     case DRIZZLE_SCALE_20x: return cv::Size(size.width * 2, size.height * 2);
@@ -153,7 +188,7 @@ inline cv::Size c_canvas_drizzle::scaleSize(const cv::Size & size) const
 
 inline cv::Rect c_canvas_drizzle::scaleRect(const cv::Rect & rc) const
 {
-  switch (_opts.scale) {
+  switch (_opts.drizzleScale) {
     case DRIZZLE_SCALE_10x: return rc;
     case DRIZZLE_SCALE_15x: return cv::Rect(rc.x * 3 / 2, rc.y * 3 / 2, rc.width * 3 / 2, rc.height * 3 / 2);
     case DRIZZLE_SCALE_20x: return cv::Rect(rc.x * 2, rc.y * 2, rc.width * 2, rc.height * 2);
@@ -165,7 +200,7 @@ inline cv::Rect c_canvas_drizzle::scaleRect(const cv::Rect & rc) const
 
 inline cv::Rect c_canvas_drizzle::unscaleRect(const cv::Rect & rc) const
 {
-  switch (_opts.scale) {
+  switch (_opts.drizzleScale) {
     case DRIZZLE_SCALE_10x:
       return rc;
     case DRIZZLE_SCALE_15x:
@@ -180,12 +215,30 @@ inline cv::Rect c_canvas_drizzle::unscaleRect(const cv::Rect & rc) const
   return cv::Rect();
 }
 
+cv::Size c_canvas_drizzle::unscaleSize(const cv::Size & size) const
+{
+  switch (_opts.drizzleScale) {
+    case DRIZZLE_SCALE_10x:
+      return size;
+    case DRIZZLE_SCALE_15x:
+      return cv::Size((size.width * 2 + 1) / 3, (size.height * 2 + 1) / 3);
+    case DRIZZLE_SCALE_20x:
+      return cv::Size((size.width + 1) / 2, (size.height + 1) / 2);
+    case DRIZZLE_SCALE_30x:
+      return cv::Size((size.width + 2) / 3, (size.height + 2) / 3);
+    case DRIZZLE_SCALE_40x:
+      return cv::Size((size.width + 3) / 4, (size.height + 3) / 4);
+  }
+  return cv::Size();
+}
+
 
 void c_canvas_drizzle::clear()
 {
   std::scoped_lock lock(_mtx);
 
   _accumulated_frames = 0;
+  _lastAccBox = cv::Rect();
   if ( !_acc.empty() ) {
     _acc.setTo(0);
   }
@@ -236,10 +289,10 @@ bool c_canvas_drizzle::validateInput(cv::InputArray _src, cv::InputArray _weight
 
   const bool cfa_input_expected = is_bayer_pattern(_colorid);
 
-  switch (_opts.method) {
+  switch (_opts.drizzleMethod) {
     case DRIZZLE_CFA:
       if( !cfa_input_expected ) {
-        CF_ERROR("Bad combination of _colorid=%d and drizzle method=%d", _colorid, _opts.method);
+        CF_ERROR("Bad combination of _colorid=%d and drizzle method=%d", _colorid, _opts.drizzleMethod);
         return false;
       }
       if( src_channels != 1 || (src_size.width & 1) || (src_size.height & 1) ) {
@@ -257,7 +310,7 @@ bool c_canvas_drizzle::validateInput(cv::InputArray _src, cv::InputArray _weight
 
     case DRIZZLE_RGB:
       if( cfa_input_expected ) {
-        CF_ERROR("Bad combination of _colorid=%d and drizzle method=%d", _colorid, _opts.method);
+        CF_ERROR("Bad combination of _colorid=%d and drizzle method=%d", _colorid, _opts.drizzleMethod);
         return false;
       }
       out_required_acc_channels = src_channels;
@@ -270,7 +323,7 @@ bool c_canvas_drizzle::validateInput(cv::InputArray _src, cv::InputArray _weight
     case DRIZZLE_INTERPOLATE_LANCZOS4:
     case DRIZZLE_INTERPOLATE_NEAREST:
       if( cfa_input_expected ) {
-        CF_ERROR("Bad combination of _colorid=%d and drizzle method=%d", _colorid, _opts.method);
+        CF_ERROR("Bad combination of _colorid=%d and drizzle method=%d", _colorid, _opts.drizzleMethod);
         return false;
       }
       out_required_acc_channels = src_channels;
@@ -278,18 +331,116 @@ bool c_canvas_drizzle::validateInput(cv::InputArray _src, cv::InputArray _weight
       return true;
 
     default:
-      CF_ERROR("Unknown or unsupported CANVAS_DRIZZLE_METHOD=%d", _opts.method);
+      CF_ERROR("Unknown or unsupported CANVAS_DRIZZLE_METHOD=%d", _opts.drizzleMethod);
       break;
   }
 
   return false;
 }
 
-bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap)
+
+cv::Size c_canvas_drizzle::computeRequiredAccSize(const cv::Size & unscaledInputFramesize) const
 {
-  const double accScale = getAccScale(_opts.scale);
+  switch(_opts.canvasMode)
+  {
+    case CANVAS_MODE_FIXED: {
+      return scaleSize(unscaledInputFramesize);
+    }
+
+    case CANVAS_MODE_TRACKING: {
+      const int W = unscaledInputFramesize.width;
+      const int H = unscaledInputFramesize.height;
+      const int MARGIN = _opts.trackingMode.FRAME_MARGIN;
+      const cv::Size minimumSize(W + 8 * MARGIN, H + 8 * MARGIN);
+      const cv::Size requestedSize(_opts.trackingMode.canvasSize);
+      return scaleSize(cv::Size(std::max(minimumSize.width, requestedSize.width),
+          std::max(minimumSize.height, requestedSize.height)));
+    }
+
+    case CANVAS_MODE_MOSAIC: {
+      const int W = unscaledInputFramesize.width;
+      const int H = unscaledInputFramesize.height;
+      const int MARGIN = _opts.mosaicMode.FRAME_MARGIN;
+      const cv::Size minimumSize(W + 8 * MARGIN, H + 8 * MARGIN);
+      const cv::Size requestedSize(_opts.mosaicMode.canvasSize);
+      return scaleSize(cv::Size(std::max(minimumSize.width, requestedSize.width),
+          std::max(minimumSize.height, requestedSize.height)));
+    }
+  }
+
+  // Bad canvas mode
+  return cv::Size();
+}
+
+void c_canvas_drizzle::maintainCanvasBoundaries(cv::Rect & accbbox)
+{
+  if ( _acc.empty() || accbbox.width <= 0 || accbbox.height <= 0 ) {
+    return;
+  }
+
+  int accMargin = 0;
+  switch (_opts.canvasMode) {
+    case CANVAS_MODE_TRACKING:
+      accMargin = scaleMargin(_opts.trackingMode.FRAME_MARGIN);
+      break;
+    case CANVAS_MODE_MOSAIC:
+      accMargin = scaleMargin(_opts.mosaicMode.FRAME_MARGIN);
+      break;
+    default:
+      return;
+  }
+
+  // Grid alignment step (for 1.5x, the shift must be a multiple of 3 pixels [acc] == 2 pixels [camera])
+  const int step = getGridStep(_opts.drizzleScale);
+  const int alignedStepShift = ((2 * accMargin + step - 1) / step) * step;
+
+  int shift_x = 0, shift_y = 0;
+
+  if ( accbbox.x < accMargin ) {
+    shift_x = alignedStepShift;
+  }
+  else if ( (accbbox.x + accbbox.width) >= _acc.cols - accMargin ) {
+    shift_x = -alignedStepShift;
+  }
+
+  if ( accbbox.y < accMargin ) {
+    shift_y = alignedStepShift;
+  }
+  else if ( (accbbox.y + accbbox.height) >= _acc.rows - accMargin ) {
+    shift_y = -alignedStepShift;
+  }
+
+  if ( shift_x || shift_y ) {
+
+    const int copy_w = _acc.cols - std::abs(shift_x);
+    const int copy_h = _acc.rows - std::abs(shift_y);
+    if ( copy_w > 0 && copy_h > 0 ) {
+
+      const int src_x = (shift_x > 0) ? 0 : -shift_x;
+      const int src_y = (shift_y > 0) ? 0 : -shift_y;
+      const int dst_x = (shift_x > 0) ? shift_x : 0;
+      const int dst_y = (shift_y > 0) ? shift_y : 0;
+      const cv::Rect src_roi(src_x, src_y, copy_w, copy_h);
+      const cv::Rect dst_roi(dst_x, dst_y, copy_w, copy_h);
+
+      cv::Mat new_accum = cv::Mat::zeros(_acc.size(), _acc.type());
+      cv::Mat new_counter = cv::Mat::zeros(_cntr.size(), _cntr.type());
+
+      _acc(src_roi).copyTo(new_accum(dst_roi));
+      _cntr(src_roi).copyTo(new_counter(dst_roi));
+      _acc = new_accum;
+      _cntr = new_counter;
+      accbbox.x += shift_x;
+      accbbox.y += shift_y;
+    }
+  }
+}
+
+bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap, const cv::Point & tl)
+{
+  const double accScale = getAccScale(_opts.drizzleScale);
   if( accScale <= 0 ) {
-    CF_ERROR("c_canvas_drizzle: bad scale=%d specified", _opts.scale);
+    CF_ERROR("c_canvas_drizzle: bad scale=%d specified", _opts.drizzleScale);
     return false;
   }
 
@@ -300,48 +451,86 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
   }
 
   const cv::Size srcSize = src.size();
-  const cv::Size scaledSrcSize = scaleSize(srcSize);
-  const cv::Size requiredAccSize = scaledSrcSize;
+  const cv::Size gridSize = rmap.empty() ? srcSize : rmap.size();
+  const cv::Size accGridSize = scaleSize(gridSize);
 
-  if ( true ) {
+  cv::Point accTopLeft(0, 0);
+  cv::Rect accDstROI;
+
+  if( true ) {
     std::scoped_lock lock(_mtx);
 
-    if ( _accumulated_frames > 0 ) {
-      if ( _acc.size() != requiredAccSize ) {
+    const cv::Size accSize = computeRequiredAccSize(srcSize);
+    if( accSize.empty() ) {
+      CF_ERROR("c_canvas_drizzle: computeRequiredAccSize() fails for canvasMode=%d", _opts.canvasMode);
+      return false;
+    }
+
+    if( _accumulated_frames > 0 ) {
+      if( _acc.size() != accSize ) {
         CF_ERROR("Expected accumulator size (%dx%d) does not match actual accumulator size (%dx%d)",
-            requiredAccSize.width, requiredAccSize.height, _acc.cols, _acc.rows);
+            accSize.width, accSize.height, _acc.cols, _acc.rows);
         return false;
       }
     }
     else {
+      _accumulated_frames = 0;
       const int accType = CV_MAKETYPE(CV_32F, requiredAccChannels);
-      if( _acc.size() != requiredAccSize || _acc.type() != accType ) {
-        _acc.create(requiredAccSize, accType);
+      if( _acc.size() != accSize || _acc.type() != accType ) {
+        _acc.create(accSize, accType);
       }
       _acc.setTo(cv::Scalar::all(0));
 
       const int cntrType = CV_MAKETYPE(CV_32F, requiredCntrChannels);
-      if( _cntr.size() != requiredAccSize || _cntr.type() != cntrType ) {
-        _cntr.create(requiredAccSize, cntrType);
+      if( _cntr.size() != accSize || _cntr.type() != cntrType ) {
+        _cntr.create(accSize, cntrType);
       }
       _cntr.setTo(cv::Scalar::all(0));
-      _accumulated_frames = 0;
+    }
+
+    const cv::Rect accFullRect(0, 0, accSize.width, accSize.height);
+
+    switch (_opts.canvasMode) {
+      case CANVAS_MODE_FIXED: {
+        accTopLeft = cv::Point(0, 0);
+        accDstROI = accFullRect;
+        break;
+      }
+
+      case CANVAS_MODE_TRACKING:
+        case CANVAS_MODE_MOSAIC: {
+        if( _accumulated_frames > 0 ) {
+          accTopLeft = scalePoint(tl);
+        }
+        else {
+          // Put very first frame into center of accumulator (aligned to grid step)
+          const int step = getGridStep(_opts.drizzleScale);
+          accTopLeft.x = (((accSize.width - accGridSize.width) / 2) / step) * step;
+          accTopLeft.y = (((accSize.height - accGridSize.height) / 2) / step) * step;
+        }
+
+        accDstROI = cv::Rect(accTopLeft.x, accTopLeft.y, accGridSize.width, accGridSize.height) & accFullRect;
+        break;
+      }
+
+      default:
+        CF_ERROR("Bad canvasMode=%d", _opts.canvasMode);
+        return false;
     }
   }
 
+  const double dropSize = _opts.dropSize;
 
-  const double dropSize = _opts.drop_size;;
-
-  switch (_opts.method) {
+  switch (_opts.drizzleMethod) {
     case DRIZZLE_RGB: {
-      if( !rgb_drizzle_accumulate(src, weights, _acc, _cntr, rmap, dropSize, accScale) ) {
-        CF_ERROR("cfa_accumulate() fails");
+      if( !rgb_drizzle_accumulate(src, weights, _acc, _cntr, rmap, dropSize, accScale, accTopLeft) ) {
+        CF_ERROR("rgb_drizzle_accumulate() fails");
         return false;
       }
       break;
     }
     case DRIZZLE_CFA: {
-      if( !cfa_drizzle_accumulate(src, weights, _acc, _cntr, rmap, _cfa_lut, dropSize, accScale) ) {
+      if( !cfa_drizzle_accumulate(src, weights, _acc, _cntr, rmap, _cfa_lut, dropSize, accScale, accTopLeft) ) {
         CF_ERROR("cfa_drizzle_accumulate() fails");
         return false;
       }
@@ -349,90 +538,103 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
     }
 
     case DRIZZLE_INTERPOLATE_LINEAR:
-    case DRIZZLE_INTERPOLATE_CUBIC:
-    case DRIZZLE_INTERPOLATE_AREA:
-    case DRIZZLE_INTERPOLATE_LANCZOS4:
-    case DRIZZLE_INTERPOLATE_NEAREST: {
-      cv::Mat remapped_src, remapped_weights;
-      if ( rmap.empty() ) {
-        remapped_src = src.getMat();
-        if ( !weights.empty() ) {
-          remapped_weights = weights.getMat();
-        }
-      }
-      else {
-        cv::Mat current_remap;
-        if ( _opts.scale == DRIZZLE_SCALE_10x ) {
-          current_remap = rmap.getMat();
-        }
-        else {
-          upscaleRemap(rmap, _rmap, scaledSrcSize);
-          current_remap = _rmap;
-        }
+      case DRIZZLE_INTERPOLATE_CUBIC:
+      case DRIZZLE_INTERPOLATE_AREA:
+      case DRIZZLE_INTERPOLATE_LANCZOS4:
+      case DRIZZLE_INTERPOLATE_NEAREST:
+      if( !accDstROI.empty() ) {
 
-        const cv::InterpolationFlags interpolion = interpolationFlags(_opts.method);
-        if ( interpolion == cv::INTER_AREA ) {
-          if( !areaRemap(src, weights, current_remap, remapped_src, remapped_weights, -1, dropSize) ) {
-            CF_ERROR("areaRemap() fails");
-            return false;
-          }
-        }
-        else {
-          cv::remap(src, remapped_src, current_remap, cv::noArray(), interpolion, cv::BORDER_REFLECT101);
-          if ( weights.empty() ) {
-            cv::remap(cv::Mat1b(src.size(), 255), remapped_weights, current_remap, cv::noArray(),
-                cv::INTER_NEAREST, cv::BORDER_CONSTANT);
-          }
-          else if ( weights.depth() == CV_8U ) {
-            cv::remap(weights, remapped_weights, current_remap, cv::noArray(),
-                cv::INTER_NEAREST, cv::BORDER_CONSTANT);
+        cv::Mat remapped_src, remapped_weights;
+        if( rmap.empty() ) {
+          if( _opts.drizzleScale == DRIZZLE_SCALE_10x ) {
+            remapped_src = src.getMat();
+            if( !weights.empty() ) {
+              remapped_weights = weights.getMat();
+            }
           }
           else {
-            cv::remap(weights, remapped_weights, current_remap, cv::noArray(),
-                cv::INTER_LINEAR, cv::BORDER_CONSTANT);
+            cv::resize(src, remapped_src, accGridSize, 0, 0, interpolationFlags(_opts.drizzleMethod));
+            if( !weights.empty() ) {
+              cv::resize(weights, remapped_weights, accGridSize, 0, 0,
+                  weights.depth() == CV_8U ? cv::INTER_NEAREST : cv::INTER_LINEAR);
+            }
           }
         }
-      }
+        else {
+          cv::Mat current_remap;
+          if( _opts.drizzleScale == DRIZZLE_SCALE_10x ) {
+            current_remap = rmap.getMat();
+          }
+          else {
+            upscaleRemap(rmap, _rmap, accGridSize);
+            current_remap = _rmap;
+          }
 
-      if ( !weighted_average_update(remapped_src, remapped_weights, _acc, _cntr) ) {
-        CF_ERROR("weighted_average_update() fails");
-        return false;
-      }
+          const cv::InterpolationFlags interpolion = interpolationFlags(_opts.drizzleMethod);
+          if( interpolion == cv::INTER_AREA ) {
+            if( !areaRemap(src, weights, current_remap, remapped_src, remapped_weights, -1, dropSize) ) {
+              CF_ERROR("areaRemap() fails");
+              return false;
+            }
+          }
+          else {
+            cv::remap(src, remapped_src, current_remap, cv::noArray(), interpolion, cv::BORDER_REFLECT101);
+            if( weights.empty() ) {
+              cv::remap(cv::Mat1b(src.size(), 255), remapped_weights, current_remap, cv::noArray(),
+                  cv::INTER_NEAREST, cv::BORDER_CONSTANT);
+            }
+            else if( weights.depth() == CV_8U ) {
+              cv::remap(weights, remapped_weights, current_remap, cv::noArray(),
+                  cv::INTER_NEAREST, cv::BORDER_CONSTANT);
+            }
+            else {
+              cv::remap(weights, remapped_weights, current_remap, cv::noArray(),
+                  cv::INTER_LINEAR, cv::BORDER_CONSTANT);
+            }
+          }
+        }
 
+        const cv::Rect remappedValidROI(
+            accDstROI.x - accTopLeft.x,
+            accDstROI.y - accTopLeft.y,
+            accDstROI.width,
+            accDstROI.height);
+
+        if( !weighted_average_update(remapped_src(remappedValidROI),
+            remapped_weights.empty() ? cv::Mat() : remapped_weights(remappedValidROI),
+            _acc(accDstROI), _cntr(accDstROI)) ) {
+          CF_ERROR("weighted_average_update() fails");
+          return false;
+        }
+      }
       break;
-    }
+
     default:
-      CF_ERROR("Bad or not supported drizzle method %d requested", _opts.method);
+      CF_ERROR("Bad or not supported drizzle method %d requested", _opts.drizzleMethod);
       return false;
   }
 
+  if( true ) {
+    std::scoped_lock lock(_mtx);
+    ++_accumulated_frames;
 
-  ++_accumulated_frames;
+    if( !accDstROI.empty() ) {
+      _lastAccBox = accDstROI;
+    }
+
+    if( _opts.canvasMode == CANVAS_MODE_TRACKING ) {
+      maintainCanvasBoundaries(_lastAccBox);
+    }
+  }
+
   return true;
 }
 
-bool c_canvas_drizzle::compute(cv::OutputArray avg, cv::OutputArray mask, double dscale, int ddepth) const
+bool c_canvas_drizzle::compute_internal(const cv::Mat & acc, const cv::Mat & cntr,
+    cv::OutputArray avg, cv::OutputArray mask,
+    double dscale, int ddepth) const
 {
-  if ( !avg.needed() && !mask.needed() ) {
-    return true;
-  }
-
-  cv::Mat acc, cntr;
-  int accumulated_frames = 0;
-
-  synchronized([&]() {
-    acc = _acc;
-    cntr = _cntr;
-    accumulated_frames = _accumulated_frames;
-  });
-
-  if ( accumulated_frames < 1 ) {
-    CF_ERROR("no frames");
-    return false;
-  }
-
-
-  switch (_opts.method) {
+  switch (_opts.drizzleMethod) {
     case DRIZZLE_RGB: {
       if ( !rgb_drizzle_compute(acc, cntr, avg, mask, dscale, ddepth) ) {
         CF_ERROR("rgb_drizzle_compute() fails");
@@ -459,25 +661,152 @@ bool c_canvas_drizzle::compute(cv::OutputArray avg, cv::OutputArray mask, double
       break;
     }
     default:
-      CF_ERROR("Bad or not supported drizzle method %d requested", _opts.method);
+      CF_ERROR("Bad or not supported drizzle method %d requested", _opts.drizzleMethod);
       return false;
   }
 
   return true;
 }
 
+bool c_canvas_drizzle::compute(cv::OutputArray avg, cv::OutputArray mask, double dscale, int ddepth) const
+{
+  if ( !avg.needed() && !mask.needed() ) {
+    return true;
+  }
+
+  cv::Mat acc, cntr;
+  int accumulated_frames = 0;
+
+  synchronized([&]() {
+    acc = _acc;
+    cntr = _cntr;
+    accumulated_frames = _accumulated_frames;
+  });
+
+  if ( accumulated_frames < 1 ) {
+    CF_ERROR("no frames");
+    return false;
+  }
+
+  return compute_internal(acc, cntr, avg, mask, dscale, ddepth);
+}
+
+
+bool c_canvas_drizzle::getReferenceCrop(cv::OutputArray avg, cv::OutputArray mask, cv::Rect & outBbox) const
+{
+  cv::Mat acc, cntr;
+  cv::Rect lastAccBox;
+  int accumulated_frames = 0;
+
+  synchronized([&]() {
+    acc = _acc;
+    cntr = _cntr;
+    lastAccBox = _lastAccBox;
+    accumulated_frames = _accumulated_frames;
+  });
+
+  if ( accumulated_frames < 1 ) {
+    CF_ERROR("no frames");
+    return false;
+  }
+
+  cv::Rect accCropBox;
+
+  switch (_opts.canvasMode) {
+    case CANVAS_MODE_FIXED: {
+      accCropBox = cv::Rect(0, 0, acc.cols, acc.rows);
+      break;
+    }
+
+    case CANVAS_MODE_TRACKING: {
+      if ( lastAccBox.empty() ) {
+        CF_ERROR("Empty _lastAccBox in CANVAS_MODE_TRACKING");
+        return false;
+      }
+
+      // Align the rectangle to scaling grid (critical for DRIZZLE_SCALE_15x, where the step size is 3)
+      // so that unscaleRect(accCropBox) results in integer values ​​without any phase shift
+
+      const int accMargin = scaleMargin(_opts.trackingMode.FRAME_MARGIN);
+
+      const cv::Rect expanded =
+          cv::Rect(lastAccBox.x - accMargin, lastAccBox.y - accMargin,
+              lastAccBox.width + 2 * accMargin, lastAccBox.height + 2 * accMargin) &
+              cv::Rect(0, 0, acc.cols, acc.rows);
+
+      const int step = getGridStep(_opts.drizzleScale);
+      const int x0 = (expanded.x / step) * step;
+      const int y0 = (expanded.y / step) * step;
+      const int x1 = (expanded.br().x / step) * step;
+      const int y1 = (expanded.br().y / step) * step;
+
+      accCropBox = cv::Rect(x0, y0, x1 - x0, y1 - y0);
+      break;
+    }
+
+    case CANVAS_MODE_MOSAIC: {
+      CF_ERROR("FIXME: CANVAS_MODE_MOSAIC is not yet implemented");
+      return false;
+    }
+
+    default:
+      CF_ERROR("Bad canvasMode=%d", _opts.canvasMode);
+      return false;
+  }
+
+  if ( accCropBox.empty() ) {
+    CF_ERROR("Empty accCropBox computed");
+    return false;
+  }
+
+  if ( !compute_internal(acc(accCropBox), cntr(accCropBox), avg, mask, 1.0, -1) ) {
+    CF_ERROR("compute_internal() fails");
+    return false;
+  }
+
+  // Downscale output image back to original 1:1 camera scale if required
+  const cv::Rect unscaledBox = unscaleRect(accCropBox);
+  if ( _opts.drizzleScale != DRIZZLE_SCALE_10x ) {
+    const cv::Size unscaledSize = unscaledBox.size();
+    if ( avg.needed() ) {
+      cv::resize(avg, avg, unscaledSize, 0, 0, cv::INTER_AREA);
+    }
+    if ( mask.needed() ) {
+      if ( mask.depth() == CV_8U ) {
+        cv::resize(mask, mask, unscaledSize, 0, 0, cv::INTER_NEAREST);
+      }
+      else {
+        cv::resize(mask, mask, unscaledSize, 0, 0, cv::INTER_AREA);
+      }
+    }
+  }
+
+  outBbox = unscaledBox;
+
+  return true;
+}
+
+////////////////////////
+
 bool serialize_canvas_drizzle_options(c_config_setting section, bool save, c_canvas_drizzle_options & opts)
 {
-  //SERIALIZE_OPTION(section, save, opts, canvasSize);
-  SERIALIZE_OPTION(section, save, opts, method);
-  SERIALIZE_OPTION(section, save, opts, scale);
-  SERIALIZE_OPTION(section, save, opts, drop_size);
+  SERIALIZE_OPTION(section, save, opts, canvasMode);
+  SERIALIZE_OPTION(section, save, opts, drizzleMethod);
+  SERIALIZE_OPTION(section, save, opts, drizzleScale);
+  SERIALIZE_OPTION(section, save, opts, dropSize);
   if ( auto group = SERIALIZE_GROUP(section, save, "rgb") ) {
   }
   if ( auto group = SERIALIZE_GROUP(section, save, "cfa") ) {
   }
   if ( auto group = SERIALIZE_GROUP(section, save, "interpolate") ) {
-    // SERIALIZE_OPTION(group, save, opts.interpolate, method);
+  }
+  if ( auto group = SERIALIZE_GROUP(section, save, "fixedMode") ) {
+  }
+  if ( auto group = SERIALIZE_GROUP(section, save, "trackingMode") ) {
+    SERIALIZE_OPTION(group, save, opts.trackingMode, canvasSize);
+  }
+  if ( auto group = SERIALIZE_GROUP(section, save, "mosaicMode") ) {
+    SERIALIZE_OPTION(group, save, opts.mosaicMode, canvasSize);
   }
 
   return true;

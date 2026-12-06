@@ -20,6 +20,7 @@ struct alignas(16) XTap {
 
 } // namespace
 
+// TODO: add jac
 bool upscaleRemap(cv::InputArray _srcmap, cv::OutputArray _dstmap, const cv::Size & dstSize)
 {
   INSTRUMENT_REGION("");
@@ -43,7 +44,7 @@ bool upscaleRemap(cv::InputArray _srcmap, cv::OutputArray _dstmap, const cv::Siz
   const cv::Mat2f src = _srcmap.getMat();
   cv::Mat2f dst = createOutOfPlace(_srcmap, _dstmap, dstSize, CV_32FC2);
 
-  // Precompute weights and the boundaries of the safe central zone [x_begin, x_end) on X
+  // Precompute pixel weights and the boundaries for Quadratic B-spline interpolation on rmap grid
   std::vector<XTap> xtabs(dstSize.width);
   int x_begin = 0;
   int x_end = dstSize.width;

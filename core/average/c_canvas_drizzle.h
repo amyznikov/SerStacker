@@ -13,6 +13,12 @@
 #include <core/io/debayer.h>
 #include <core/ctrlbind/ctrlbind.h>
 
+enum CANVAS_MODE {
+  CANVAS_MODE_FIXED,
+  CANVAS_MODE_TRACKING,
+  CANVAS_MODE_MOSAIC,
+};
+
 enum DRIZZLE_METHOD {
   // using rgb_drizzle algo
   DRIZZLE_RGB,
@@ -38,9 +44,10 @@ enum DRIZZLE_SCALE
 };
 
 struct c_canvas_drizzle_options {
-  DRIZZLE_METHOD method = DRIZZLE_RGB;
-  DRIZZLE_SCALE scale = DRIZZLE_SCALE_10x;
-  double drop_size = 1.0;
+  CANVAS_MODE canvasMode = CANVAS_MODE_FIXED;
+  DRIZZLE_METHOD drizzleMethod = DRIZZLE_RGB;
+  DRIZZLE_SCALE drizzleScale = DRIZZLE_SCALE_10x;
+  double dropSize = 1.0;
 
   struct rgb_drizzle_options {
   } rgb;
@@ -50,6 +57,20 @@ struct c_canvas_drizzle_options {
 
   struct interpolate_options {
   } interpolate;
+
+  struct fixed_mode_options {
+  } fixedMode;
+
+  struct tracking_mode_options {
+    static constexpr int FRAME_MARGIN = 32;
+    cv::Size canvasSize;
+  } trackingMode;
+
+  struct mosaic_mode_options {
+    static constexpr int FRAME_MARGIN = 32;
+    cv::Size canvasSize;
+  } mosaicMode;
+
 };
 
 template<class RootObjectType>
@@ -57,9 +78,24 @@ static inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_cont
     c_canvas_drizzle_options> & ctx)
 {
   using S = c_canvas_drizzle_options;
-  ctlbind(ctls, "Method:",  ctx(&S::method), "");
-  ctlbind(ctls, "Scale:",  ctx(&S::scale), "");
-  ctlbind(ctls, "Drop size:",  ctx(&S::drop_size), "");
+  ctlbind(ctls, "Canvas Mode:",  ctx(&S::canvasMode), "");
+  ctlbind(ctls, "Drizzle Method:",  ctx(&S::drizzleMethod), "");
+  ctlbind(ctls, "Drizzle Scale:",  ctx(&S::drizzleScale), "");
+  ctlbind(ctls, "Drop size:",  ctx(&S::dropSize), "");
+
+  ctlbind_expandable_group(ctls, "Fixed mode options...", [&, ctx = CTL_CONTEXT(ctx, fixedMode)]() {
+    // no options at this moment
+  });
+
+  ctlbind_expandable_group(ctls, "Tracking mode options...", [&, ctx = CTL_CONTEXT(ctx, trackingMode)]() {
+    ctlbind(ctls, "Canvas Size:",  CTL_CONTEXT(ctx, canvasSize),
+        "Specify unscaled canvas (accumulator) size in pixels");
+  });
+
+  ctlbind_expandable_group(ctls, "Mosaic mode options...", [&, ctx = CTL_CONTEXT(ctx, mosaicMode)]() {
+    ctlbind(ctls, "Canvas Size:",  CTL_CONTEXT(ctx, canvasSize),
+        "Specify unscaled canvas (accumulator) size in pixels");
+  });
 }
 
 bool serialize_canvas_drizzle_options(c_config_setting section, bool save,
@@ -136,22 +172,35 @@ public:
     return _cntr;
   }
 
-  bool add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap);
+  bool add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap, const cv::Point & tl = cv::Point());
   bool compute(cv::OutputArray avg, cv::OutputArray mask = cv::noArray(), double dscale = 1.0, int ddepth = -1) const;
+  bool getReferenceCrop(cv::OutputArray avg, cv::OutputArray mask, cv::Rect & outBbox) const;
+
   void clear();
   void release();
 
   static double getAccScale(DRIZZLE_SCALE scale);
+  static int getGridStep(DRIZZLE_SCALE scale);
 
+  int scaleMargin(int v) const;
   cv::Point scalePoint(const cv::Point & p) const;
   cv::Size scaleSize(const cv::Size & size) const;
   cv::Rect scaleRect(const cv::Rect & rc) const;
   cv::Rect unscaleRect(const cv::Rect & rc) const;
+  cv::Size unscaleSize(const cv::Size & size) const;
+
+  cv::Size computeRequiredAccSize(const cv::Size & unscaledInputFramesize) const;
 
 protected:
   void generate_cfa_lut();
   bool validateInput(cv::InputArray _src, cv::InputArray _weights, cv::InputArray _rmap,
       int & out_required_acc_channels, int & out_required_cntr_channels) const;
+
+  void maintainCanvasBoundaries(cv::Rect & accbox);
+
+  bool compute_internal(const cv::Mat & acc, const cv::Mat & cntr,
+      cv::OutputArray avg, cv::OutputArray mask,
+      double dscale = 1.0, int ddepth = -1) const;
 
   template<typename Fn>
   inline auto synchronized(Fn && fn) const
@@ -173,6 +222,7 @@ protected:
   cv::Mat2f _rmap;
   COLORID _colorid = COLORID_UNKNOWN;
   int _accumulated_frames = 0;
+  cv::Rect _lastAccBox;
 };
 
 

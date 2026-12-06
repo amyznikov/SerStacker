@@ -221,9 +221,9 @@ bool c_image_stacking_pipeline::preset(const std::string & preset_name)
 //    _master_options.accumulation.accumulation_method = frame_accumulation_weighted_average;
 //    _stack_options.accumulation.accumulation_method = frame_accumulation_weighted_average;
     _master_options.accumulation.enabled = true;
-    _master_options.accumulation.drizzle.method = DRIZZLE_RGB;
-    _master_options.accumulation.drizzle.drop_size = 1.0;
-    _master_options.accumulation.drizzle.scale = DRIZZLE_SCALE_10x;
+    _master_options.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
+    _master_options.accumulation.drizzle.dropSize = 1.0;
+    _master_options.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
 
     _stack_options.registration.motion_type = IMAGE_MOTION_TRANSLATION;
     _stack_options.registration.enable_feature_registration = false;
@@ -236,9 +236,9 @@ bool c_image_stacking_pipeline::preset(const std::string & preset_name)
     _stack_options.registration.eccflow.max_pyramid_level = 3;
 
     _stack_options.accumulation.enabled = true;
-    _stack_options.accumulation.drizzle.method = DRIZZLE_RGB;
-    _stack_options.accumulation.drizzle.drop_size = 1.0;
-    _stack_options.accumulation.drizzle.scale = DRIZZLE_SCALE_10x;
+    _stack_options.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
+    _stack_options.accumulation.drizzle.dropSize = 1.0;
+    _stack_options.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
 
     // _upscale_options.upscale = frame_upscale_none;
     return true;
@@ -261,9 +261,9 @@ bool c_image_stacking_pipeline::preset(const std::string & preset_name)
     _master_options.registration.enable_eccflow_registration = false;
     //_master_options.accumulation.accumulation_method = frame_accumulation_weighted_average;
     _master_options.accumulation.enabled = true;
-    _master_options.accumulation.drizzle.method = DRIZZLE_RGB;
-    _master_options.accumulation.drizzle.drop_size = 1.0;
-    _master_options.accumulation.drizzle.scale = DRIZZLE_SCALE_10x;
+    _master_options.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
+    _master_options.accumulation.drizzle.dropSize = 1.0;
+    _master_options.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
 
     _stack_options.registration.motion_type = IMAGE_MOTION_TRANSLATION;
     _stack_options.registration.enable_feature_registration = true;
@@ -282,9 +282,9 @@ bool c_image_stacking_pipeline::preset(const std::string & preset_name)
     _stack_options.registration.eccflow.min_image_size = -1;
     //_stack_options.accumulation.accumulation_method = frame_accumulation_weighted_average;
     _stack_options.accumulation.enabled = true;
-    _stack_options.accumulation.drizzle.method = DRIZZLE_RGB;
-    _stack_options.accumulation.drizzle.drop_size = 1.0;
-    _stack_options.accumulation.drizzle.scale = DRIZZLE_SCALE_10x;
+    _stack_options.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
+    _stack_options.accumulation.drizzle.dropSize = 1.0;
+    _stack_options.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
 
     //_upscale_options.upscale = frame_upscale_none;
     return true;
@@ -309,9 +309,9 @@ bool c_image_stacking_pipeline::preset(const std::string & preset_name)
     _master_options.registration.enable_eccflow_registration = false;
     //_master_options.accumulation.accumulation_method = frame_accumulation_weighted_average;
     _master_options.accumulation.enabled = true;
-    _master_options.accumulation.drizzle.method = DRIZZLE_RGB;
-    _master_options.accumulation.drizzle.drop_size = 1.0;
-    _master_options.accumulation.drizzle.scale = DRIZZLE_SCALE_10x;
+    _master_options.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
+    _master_options.accumulation.drizzle.dropSize = 1.0;
+    _master_options.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
 
     _stack_options.registration.motion_type = IMAGE_MOTION_AFFINE;
     _stack_options.registration.enable_feature_registration = true;
@@ -323,9 +323,9 @@ bool c_image_stacking_pipeline::preset(const std::string & preset_name)
     _stack_options.registration.enable_eccflow_registration = false;
     //_stack_options.accumulation.accumulation_method = frame_accumulation_weighted_average;
     _stack_options.accumulation.enabled = true;
-    _stack_options.accumulation.drizzle.method = DRIZZLE_RGB;
-    _stack_options.accumulation.drizzle.drop_size = 1.0;
-    _stack_options.accumulation.drizzle.scale = DRIZZLE_SCALE_10x;
+    _stack_options.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
+    _stack_options.accumulation.drizzle.dropSize = 1.0;
+    _stack_options.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
   }
 
   return false;
@@ -844,7 +844,7 @@ bool c_image_stacking_pipeline::create_reference_frame(const c_input_sequence::s
   }
 
   const bool need_raw_bayer_image = _master_options.accumulation.enabled &&
-      _master_options.accumulation.drizzle.method == DRIZZLE_CFA;
+      _master_options.accumulation.drizzle.drizzleMethod == DRIZZLE_CFA;
 
   if( !read_input_frame(input_sequence, _input_options, reference_frame, reference_mask, current_colorid, is_external_master_file, need_raw_bayer_image) ) {
     CF_FATAL("read_input_frame(reference_frame) fails for master_frame_pos=%d",
@@ -1051,7 +1051,7 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
           _stack_options.accumulation;
 
   const bool is_bayer_accumulate = accumulation.enabled &&
-      accumulation.drizzle.method == DRIZZLE_CFA;
+      accumulation.drizzle.drizzleMethod == DRIZZLE_CFA;
 
   if ( !input_sequence->seek(startpos) ) {
     CF_ERROR("input_sequence->seek(startpos=%d) fails", startpos);

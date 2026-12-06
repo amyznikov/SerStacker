@@ -23,7 +23,7 @@
 
 namespace {
 
-// Precompute weights and the boundaries of the safe central zone [x_begin, x_end) on X
+// Precompute pixel weights and the boundaries for Quadratic B-spline interpolation on rmap grid
 struct alignas(16) XTap
 {
   int x0;

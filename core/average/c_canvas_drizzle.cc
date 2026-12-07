@@ -438,6 +438,8 @@ void c_canvas_drizzle::maintainCanvasBoundaries(cv::Rect & accbbox)
 
 bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap, const cv::Point & tl)
 {
+  INSTRUMENT_REGION("");
+
   const double accScale = getAccScale(_opts.drizzleScale);
   if( accScale <= 0 ) {
     CF_ERROR("c_canvas_drizzle: bad scale=%d specified", _opts.drizzleScale);
@@ -634,6 +636,8 @@ bool c_canvas_drizzle::compute_internal(const cv::Mat & acc, const cv::Mat & cnt
     cv::OutputArray avg, cv::OutputArray mask,
     double dscale, int ddepth) const
 {
+  INSTRUMENT_REGION("");
+
   switch (_opts.drizzleMethod) {
     case DRIZZLE_RGB: {
       if ( !rgb_drizzle_compute(acc, cntr, avg, mask, dscale, ddepth) ) {
@@ -670,6 +674,8 @@ bool c_canvas_drizzle::compute_internal(const cv::Mat & acc, const cv::Mat & cnt
 
 bool c_canvas_drizzle::compute(cv::OutputArray avg, cv::OutputArray mask, double dscale, int ddepth) const
 {
+  INSTRUMENT_REGION("");
+
   if ( !avg.needed() && !mask.needed() ) {
     return true;
   }
@@ -693,6 +699,8 @@ bool c_canvas_drizzle::compute(cv::OutputArray avg, cv::OutputArray mask, double
 
 bool c_canvas_drizzle::getReferenceCrop(cv::OutputArray avg, cv::OutputArray mask, cv::Rect & outBbox) const
 {
+  INSTRUMENT_REGION("");
+
   cv::Mat acc, cntr;
   cv::Rect lastAccBox;
   int accumulated_frames = 0;

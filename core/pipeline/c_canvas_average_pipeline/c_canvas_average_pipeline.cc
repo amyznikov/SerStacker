@@ -621,10 +621,9 @@ void c_canvas_average_pipeline::cleanup_pipeline()
   _phase_correlate.release();
   _ecch.clear();
   _image_transform.reset();
-  //_average.clear();
-
   _current_image.release();
   _current_mask.release();
+  _drizzle.release();
   _apodizationWindow.release();
 }
 
@@ -896,15 +895,23 @@ bool c_canvas_average_pipeline::process_current_frame()
 
     const double registration_scale = _registration_options.registration_scale;
     const double regscale =  (registration_scale > 0) && std::abs(1 - registration_scale) > 1e-3 ? registration_scale : 0.0;
+
     if( regscale > 0 ) {
       cv::resize(reference_grayscale_image, reference_grayscale_image, cv::Size(),
           regscale, regscale, cv::INTER_AREA);
-      cv::resize(reference_binary_mask, reference_binary_mask, reference_grayscale_image.size(),
-          0, 0, cv::INTER_NEAREST);
+
+      if ( !reference_binary_mask.empty()) {
+        cv::resize(reference_binary_mask, reference_binary_mask, reference_grayscale_image.size(),
+            0, 0, cv::INTER_NEAREST);
+      }
+
       cv::resize(_current_grayscale_image, _current_grayscale_image, cv::Size(),
           regscale, regscale, cv::INTER_AREA);
-      cv::resize(current_binary_mask, current_binary_mask, _current_grayscale_image.size(),
-          0, 0, cv::INTER_NEAREST);
+
+      if (!current_binary_mask.empty()) {
+        cv::resize(current_binary_mask, current_binary_mask, _current_grayscale_image.size(),
+            0, 0, cv::INTER_NEAREST);
+      }
     }
 
     if ( _output_options.save_reference_video ) {
@@ -1358,11 +1365,13 @@ void c_canvas_average_pipeline::compute_weights(const cv::Mat & src, const cv::M
     const cv::Size src_size = src.size();
 
     compute_local_variance_map(src, _average_options.sharpness_measure, dst, false);
-    if ( dst.size() != _apodizationWindow.size() ) {
-      _apodizationWindow = createApodizationWindow(dst.size());
+    if( dst.cols > 16 && dst.rows > 16 ) {
+      if( dst.size() != _apodizationWindow.size() ) {
+        _apodizationWindow = createApodizationWindow(dst.size());
+      }
+      cv::multiply(dst, _apodizationWindow, dst);
     }
 
-    cv::multiply(dst, _apodizationWindow, dst);
     upscale_local_variance_map(dst, src_size);
     if ( !srcmask.empty() ) {
       dst.setTo(0, ~srcmask);

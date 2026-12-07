@@ -81,7 +81,7 @@ void accumulate_cfa_pixel(float px, float py, const float jac_det,
 {
   constexpr bool has_input_weights = !std::is_void_v<_Tpw>;
 
-  const bool in_bounds = (px >= -0.5f) & (px <= cfa_cols - 0.5f) & (py >= -0.5f) & (py <= cfa_rows - 0.5f);
+  const float in_bounds = float((px >= -0.5f) & (px <= cfa_cols - 0.5f) & (py >= -0.5f) & (py <= cfa_rows - 0.5f));
 
   // 2x2 neighborhood: sx0 <= px < sx1, sy0 <= py < sy1
   const int sx0 = cvFloor(px), sy0 = cvFloor(py);
@@ -104,10 +104,10 @@ void accumulate_cfa_pixel(float px, float py, const float jac_det,
   const float ay0 = py - half_src_step, ay1 = py + half_src_step;
 
   // 1D intersections for 2x2
-  const float wx0 = in_bounds ? std::max(0.0f, std::min(ax1, sx0 + half_drop) - std::max(ax0, sx0 - half_drop)) : 0.f;
-  const float wx1 = in_bounds ? std::max(0.0f, std::min(ax1, sx1 + half_drop) - std::max(ax0, sx1 - half_drop)) : 0.f;
-  const float wy0 = in_bounds ? std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop)) : 0.f;
-  const float wy1 = in_bounds ? std::max(0.0f, std::min(ay1, sy1 + half_drop) - std::max(ay0, sy1 - half_drop)) : 0.f;
+  const float wx0 = in_bounds * std::max(0.0f, std::min(ax1, sx0 + half_drop) - std::max(ax0, sx0 - half_drop));
+  const float wx1 = in_bounds * std::max(0.0f, std::min(ax1, sx1 + half_drop) - std::max(ax0, sx1 - half_drop));
+  const float wy0 = in_bounds * std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop));
+  const float wy1 = in_bounds * std::max(0.0f, std::min(ay1, sy1 + half_drop) - std::max(ay0, sy1 - half_drop));
 
   float w00 = wy0 * wx0 * jac_det;
   float w01 = wy0 * wx1 * jac_det;

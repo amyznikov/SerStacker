@@ -70,6 +70,64 @@ static void generate_xtabs(const int grid_width, const int dst_width, const floa
   out_x_end = x_end;
 }
 
+struct XTabsSoA
+{
+  std::vector<int> x0;
+  std::vector<float> wx0;
+  std::vector<float> wx1;
+  std::vector<float> wx2;
+
+  void resize(size_t n)
+  {
+    x0.resize(n);
+    wx0.resize(n);
+    wx1.resize(n);
+    wx2.resize(n);
+  }
+};
+
+static void generate_xtabs(const int grid_width, const int dst_width, const float step_x,
+    XTabsSoA & xtabs, int & out_x_begin, int & out_x_end)
+{
+  int x_begin = 0;
+  int x_end = dst_width;
+
+  const int max_x = grid_width - 1;
+  const float offset_x = 0.5f * step_x - 0.5f;
+
+  xtabs.resize(dst_width);
+
+  int * __restrict x0p = xtabs.x0.data();
+  float * __restrict wx0p = xtabs.wx0.data();
+  float * __restrict wx1p = xtabs.wx1.data();
+  float * __restrict wx2p = xtabs.wx2.data();
+
+  for ( int x = 0; x < dst_width; ++x ) {
+    const float fx = float(x) * step_x + offset_x;
+    const int xc = (int)std::floor(fx + 0.5f);
+    const float dx = fx - xc; // [-0.5, 0.5]
+
+    if( xc - 1 < 0 ) {
+      x_begin = x + 1;
+    }
+    if( xc + 1 > max_x && x < x_end ) {
+      x_end = x;
+    }
+
+    x0p[x] = xc - 1;
+    wx0p[x] = 0.5f * (0.5f - dx) * (0.5f - dx);
+    wx1p[x] = 0.75f - dx * dx;
+    wx2p[x] = 0.5f * (0.5f + dx) * (0.5f + dx);
+  }
+
+  if( x_begin > x_end ) {
+    x_begin = x_end;
+  }
+
+  out_x_begin = x_begin;
+  out_x_end = x_end;
+}
+
 template<class _Tp, class _Tpw, bool _PerChannelCounter, int src_channels>
 static ALWAYS_INLINE
 void accumulate_pixel(float px, float py, const float jac_det,
@@ -279,8 +337,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
   const int grid_cols = gridSize.width;
   const float src_step = 1.0f / accScale;
 
-  // Quadratic B-spline interpolation tables over full dstSize, sliced to validRect
-  std::vector<XTap> xtabs;
+  XTabsSoA xtabs;
   int raw_x_begin = 0, raw_x_end = dstSize.width;
   if ( rmap_base ) {
     generate_xtabs(grid_cols, dstSize.width, src_step, xtabs, raw_x_begin, raw_x_end);
@@ -291,11 +348,10 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
   const int local_x1 = local_x0 + accValidRect.width;
   const int x_begin = std::clamp(raw_x_begin, local_x0, local_x1);
   const int x_end = std::clamp(raw_x_end, local_x0, local_x1);
-
-  const XTap * const __restrict xtabsp = xtabs.data();
-
-  CF_DEBUG("has_weights=%d _PerChannelWeights=%d src_channels=%d x_begin=%d x_end=%d",
-      has_weights, _PerChannelCounter, src_channels, x_begin, x_end);
+  const int * const __restrict xtab_x0 = xtabs.x0.data();
+  const float * const __restrict xtab_wx0 = xtabs.wx0.data();
+  const float * const __restrict xtab_wx1 = xtabs.wx1.data();
+  const float * const __restrict xtab_wx2 = xtabs.wx2.data();
 
   parallel_for(accValidRect.y, accValidRect.y + accValidRect.height, [=](const auto & range) {
 
@@ -309,6 +365,15 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
     const int xend = x_end;
     const int max_gx = grid_cols - 1;
     const int max_gy = grid_rows - 1;
+
+    // Thread-local row buffers for vectorized B-spline evaluation (SoA)
+    const int center_len = std::max(0, xend - xbeg);
+    std::vector<float> buf_px(center_len);
+    std::vector<float> buf_py(center_len);
+    std::vector<float> buf_jac(center_len);
+    float * const __restrict px_buf = buf_px.data();
+    float * const __restrict py_buf = buf_py.data();
+    float * const __restrict jac_buf = buf_jac.data();
 
     for ( int acc_y = rbegin(range); acc_y < rend(range); ++acc_y ) {
       const int ly = acc_y - accTopLeft.y;
@@ -330,7 +395,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
       }
       else { // Quadratic B-spline interpolation on rmap grid
         const int yc = (int)std::floor(rmap_y + 0.5f);
-        const float dy = rmap_y - yc;// [-0.5, 0.5]
+        const float dy = rmap_y - yc; // [-0.5, 0.5]
 
         const int y0 = std::max(0, std::min(yc - 1, max_gy));
         const int y1 = std::max(0, std::min(yc, max_gy));
@@ -346,14 +411,18 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
 
         // Left edge with bounds checking
         for ( int lx = local_x0; lx < xbeg; ++lx, accp += cn, cntrp += cstep ) {
-          const XTap & t = xtabsp[lx];
-          const int x0 = std::max(0, std::min(t.x0, max_gx));
-          const int x1 = std::max(0, std::min(t.x0 + 1, max_gx));
-          const int x2 = std::max(0, std::min(t.x0 + 2, max_gx));
+          const int tx0 = xtab_x0[lx];
+          const float twx0 = xtab_wx0[lx];
+          const float twx1 = xtab_wx1[lx];
+          const float twx2 = xtab_wx2[lx];
 
-          const cv::Vec2f v0 = rmp0[x0] * t.wx0 + rmp0[x1] * t.wx1 + rmp0[x2] * t.wx2;
-          const cv::Vec2f v1 = rmp1[x0] * t.wx0 + rmp1[x1] * t.wx1 + rmp1[x2] * t.wx2;
-          const cv::Vec2f v2 = rmp2[x0] * t.wx0 + rmp2[x1] * t.wx1 + rmp2[x2] * t.wx2;
+          const int x0 = std::max(0, std::min(tx0, max_gx));
+          const int x1 = std::max(0, std::min(tx0 + 1, max_gx));
+          const int x2 = std::max(0, std::min(tx0 + 2, max_gx));
+
+          const cv::Vec2f v0 = rmp0[x0] * twx0 + rmp0[x1] * twx1 + rmp0[x2] * twx2;
+          const cv::Vec2f v1 = rmp1[x0] * twx0 + rmp1[x1] * twx1 + rmp1[x2] * twx2;
+          const cv::Vec2f v2 = rmp2[x0] * twx0 + rmp2[x1] * twx1 + rmp2[x2] * twx2;
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
           accumulate_pixel<_Tp, _Tpw, _PerChannelCounter, src_channels>(p[0], p[1], 1.f,
@@ -364,28 +433,35 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
               accp, cntrp);
         }
 
-        // Central zone with no branching, sequential memory access
-        for ( int lx = xbeg; lx < xend; ++lx, accp += cn, cntrp += cstep ) {
-          const XTap & t = xtabsp[lx];
-          const cv::Vec2f * __restrict p0 = rmp0 + t.x0;
-          const cv::Vec2f * __restrict p1 = rmp1 + t.x0;
-          const cv::Vec2f * __restrict p2 = rmp2 + t.x0;
+        // Pass 1 (Central zone): Vectorized B-spline + Jacobian evaluation into L1 buffers
+        for ( int i = 0; i < center_len; ++i ) {
+          const int lx = xbeg + i;
+          const int tx0 = xtab_x0[lx];
+          const float twx0 = xtab_wx0[lx];
+          const float twx1 = xtab_wx1[lx];
+          const float twx2 = xtab_wx2[lx];
 
-          const cv::Vec2f v0 = p0[0] * t.wx0 + p0[1] * t.wx1 + p0[2] * t.wx2;
-          const cv::Vec2f v1 = p1[0] * t.wx0 + p1[1] * t.wx1 + p1[2] * t.wx2;
-          const cv::Vec2f v2 = p2[0] * t.wx0 + p2[1] * t.wx1 + p2[2] * t.wx2;
+          const cv::Vec2f * __restrict p0 = rmp0 + tx0;
+          const cv::Vec2f * __restrict p1 = rmp1 + tx0;
+          const cv::Vec2f * __restrict p2 = rmp2 + tx0;
+
+          const cv::Vec2f v0 = p0[0] * twx0 + p0[1] * twx1 + p0[2] * twx2;
+          const cv::Vec2f v1 = p1[0] * twx0 + p1[1] * twx1 + p1[2] * twx2;
+          const cv::Vec2f v2 = p2[0] * twx0 + p2[1] * twx1 + p2[2] * twx2;
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
-          // Analytical derivatives of a quadratic B-spline with respect to the nodes in rmap:
-          // d/dx of the B-spline weights: wx0' = -(0.5 - dx), wx1' = -2*dx, wx2' = (0.5 + dx)
-          // But an even simpler and faster is to use the difference between the
-          // outer nodes of the B-spline: (p[2] - p[0]) * 0.5f:
-          // |det(J)| = |dx/du * dy/dv - dx/dv * dy/du|
           const cv::Vec2f d_gx = 0.5f * ((p0[2] - p0[0]) * wy0 + (p1[2] - p1[0]) * wy1 + (p2[2] - p2[0]) * wy2);
           const cv::Vec2f d_gy = 0.5f * (v2 - v0);
-          const float jac_det = std::abs(d_gx[0] * d_gy[1] - d_gx[1] * d_gy[0]);
 
-          accumulate_pixel<_Tp, _Tpw, _PerChannelCounter, src_channels>(p[0], p[1], jac_det,
+          px_buf[i] = p[0];
+          py_buf[i] = p[1];
+          jac_buf[i] = std::abs(d_gx[0] * d_gy[1] - d_gx[1] * d_gy[0]);
+        }
+
+        // Pass 2 (Central zone): Pixel accumulation from L1 buffers
+        for ( int i = 0; i < center_len; ++i, accp += cn, cntrp += cstep ) {
+          accumulate_pixel<_Tp, _Tpw, _PerChannelCounter, src_channels>(
+              px_buf[i], py_buf[i], jac_buf[i],
               src_cols, src_rows,
               half_drop, half_src_step,
               src_base, src_stride,
@@ -395,14 +471,18 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
 
         // Right edge with bounds checking
         for ( int lx = xend; lx < local_x1; ++lx, accp += cn, cntrp += cstep ) {
-          const XTap & t = xtabsp[lx];
-          const int x0 = std::max(0, std::min(t.x0, max_gx));
-          const int x1 = std::max(0, std::min(t.x0 + 1, max_gx));
-          const int x2 = std::max(0, std::min(t.x0 + 2, max_gx));
+          const int tx0 = xtab_x0[lx];
+          const float twx0 = xtab_wx0[lx];
+          const float twx1 = xtab_wx1[lx];
+          const float twx2 = xtab_wx2[lx];
 
-          const cv::Vec2f v0 = rmp0[x0] * t.wx0 + rmp0[x1] * t.wx1 + rmp0[x2] * t.wx2;
-          const cv::Vec2f v1 = rmp1[x0] * t.wx0 + rmp1[x1] * t.wx1 + rmp1[x2] * t.wx2;
-          const cv::Vec2f v2 = rmp2[x0] * t.wx0 + rmp2[x1] * t.wx1 + rmp2[x2] * t.wx2;
+          const int x0 = std::max(0, std::min(tx0, max_gx));
+          const int x1 = std::max(0, std::min(tx0 + 1, max_gx));
+          const int x2 = std::max(0, std::min(tx0 + 2, max_gx));
+
+          const cv::Vec2f v0 = rmp0[x0] * twx0 + rmp0[x1] * twx1 + rmp0[x2] * twx2;
+          const cv::Vec2f v1 = rmp1[x0] * twx0 + rmp1[x1] * twx1 + rmp1[x2] * twx2;
+          const cv::Vec2f v2 = rmp2[x0] * twx0 + rmp2[x1] * twx1 + rmp2[x2] * twx2;
           const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
 
           accumulate_pixel<_Tp, _Tpw, _PerChannelCounter, src_channels>(p[0], p[1], 1.f,

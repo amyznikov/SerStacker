@@ -678,8 +678,7 @@ bool c_canvas_drizzle::compute(cv::OutputArray avg, cv::OutputArray mask, double
   int accumulated_frames = 0;
 
   synchronized([&]() {
-    acc = _acc;
-    cntr = _cntr;
+    acc = _acc, cntr = _cntr;
     accumulated_frames = _accumulated_frames;
   });
 
@@ -699,8 +698,7 @@ bool c_canvas_drizzle::getReferenceCrop(cv::OutputArray avg, cv::OutputArray mas
   int accumulated_frames = 0;
 
   synchronized([&]() {
-    acc = _acc;
-    cntr = _cntr;
+    acc = _acc, cntr = _cntr;
     lastAccBox = _lastAccBox;
     accumulated_frames = _accumulated_frames;
   });

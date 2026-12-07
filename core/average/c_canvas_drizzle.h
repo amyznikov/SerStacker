@@ -139,6 +139,16 @@ public:
     return true;
   }
 
+  const c_canvas_drizzle_options & opts() const
+  {
+    return _opts;
+  }
+
+  DRIZZLE_METHOD method() const
+  {
+    return _opts.drizzleMethod;
+  }
+
   void set_colorid(COLORID colorid)
   {
     if( _colorid != colorid ) {

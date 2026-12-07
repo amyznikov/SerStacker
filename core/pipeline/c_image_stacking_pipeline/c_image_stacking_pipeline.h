@@ -22,18 +22,6 @@
 #include <core/settings.h>
 #include <atomic>
 
-
-
-//enum frame_accumulation_method
-//{
-//  frame_accumulation_none = -1,
-//  //frame_accumulation_weighted_average,
-//  //frame_accumulation_focus_stack,
-//  frame_accumulation_rgb_drizzle,
-//  frame_accumulation_cfa_drizzle,
-//  frame_accumulation_wa_drizzle,
-//};
-
 struct c_image_stacking_input_options :
     c_image_stacking_pipeline_base_input_options
 {
@@ -45,11 +33,7 @@ struct c_image_stacking_input_options :
 
 struct c_frame_accumulation_options
 {
-  //enum frame_accumulation_method accumulation_method = frame_accumulation_rgb_drizzle;
-  //DRIZZLE_SCALE drizzle_scale = DRIZZLE_SCALE_10x;
-  //double drizzle_drop_scale = 1.0;
   c_local_variance_map_options sharpness_measure;
-  //c_laplacian_pyramid_focus_stacking::options fs;
   c_canvas_drizzle_options drizzle;
   bool enabled = true;
 };
@@ -204,6 +188,8 @@ protected:
 
   //c_frame_accumulation::ptr create_frame_accumulation(const c_frame_accumulation_options & opts) const;
   bool setup_frame_accumulation(const c_frame_accumulation_options & opts);
+  bool accumulate_frame(cv::InputArray current_frame, cv::InputArray current_weights,
+      cv::InputArray current_remap, COLORID colorid);
 
   bool create_reference_frame(cv::Mat & reference_frame, cv::Mat & reference_mask, double * reference_timestamp);
 
@@ -228,7 +214,7 @@ protected:
   bool save_eccflow_video(int seqindex);
   bool save_aligned_video(const cv::Mat & current_frame, const cv::Mat & curren_mask, int seqindex);
   bool save_aligned_remap(const cv::Mat2f & rmap, int seqindex);
-  bool save_incremental_video(const cv::Mat & current_frame, const cv::Mat & curren_mask, int seqindex);
+  bool save_incremental_video(int seqindex);
   bool save_accumulation_masks_video(const cv::Mat & current_frame, const cv::Mat & curren_mask, int seqindex);
   bool save_sparse_matches_video(int seqindex);
   bool flush_substack_frame(const cv::Mat & avg, const cv::Mat & weights);

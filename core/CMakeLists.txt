@@ -81,4 +81,3 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 #    average/rgb_drizzle.cc
 #    PROPERTIES COMPILE_OPTIONS "-fopt-info-vec-all=/home/projects/temp/vec_reports/rgb_drizzle_report.txt"
 #)
-

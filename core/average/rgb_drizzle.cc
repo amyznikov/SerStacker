@@ -136,7 +136,9 @@ void accumulate_pixel(float px, float py, const float jac_det,
   const float ay0 = py - half_src_step, ay1 = py + half_src_step;
 
   // Fast-path: strictly inside image bounds (safe for 4-element SIMD loads even for 3-channel BGR)
-  if ( CV_LIKELY(sx0 >= 0 && sx0 < src_cols - 2 && sy0 >= 0 && sy0 < src_rows - 1) ) {
+  //if ( CV_LIKELY(sx0 >= 0 && sx0 < src_cols - 2 && sy0 >= 0 && sy0 < src_rows - 1) ) {
+  if ( CV_LIKELY(unsigned(sx0) < unsigned(src_cols - 1) && unsigned(sy0) < unsigned(src_rows - 1)) ) {
+
     const _Tp * const __restrict src0 = (const _Tp*) (src_base + sy0 * src_stride);
     const _Tp * const __restrict src1 = (const _Tp*) (src_base + sy1 * src_stride);
     const _Tp * const __restrict s00 = src0 + sx0 * src_channels;
@@ -570,17 +572,21 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
           const cv::Vec2f * __restrict p1 = rmp1 + tx0;
           const cv::Vec2f * __restrict p2 = rmp2 + tx0;
 
-          const cv::Vec2f v0 = p0[0] * twx0 + p0[1] * twx1 + p0[2] * twx2;
-          const cv::Vec2f v1 = p1[0] * twx0 + p1[1] * twx1 + p1[2] * twx2;
-          const cv::Vec2f v2 = p2[0] * twx0 + p2[1] * twx1 + p2[2] * twx2;
-          const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
+          // Vertical B-spline contraction for the 3 columns
+          const cv::Vec2f q0 = p0[0] * wy0 + p1[0] * wy1 + p2[0] * wy2;
+          const cv::Vec2f q1 = p0[1] * wy0 + p1[1] * wy1 + p2[1] * wy2;
+          const cv::Vec2f q2 = p0[2] * wy0 + p1[2] * wy1 + p2[2] * wy2;
 
-          const cv::Vec2f d_gx = 0.5f * ((p0[2] - p0[0]) * wy0 + (p1[2] - p1[0]) * wy1 + (p2[2] - p2[0]) * wy2);
-          const cv::Vec2f d_gy = 0.5f * (v2 - v0);
+          // Horizontal contraction for final point p
+          const cv::Vec2f p = q0 * twx0 + q1 * twx1 + q2 * twx2;
+
+          // Analytical derivatives (reusing q0, q2 and row differences)
+          const cv::Vec2f d_gx = q2 - q0;
+          const cv::Vec2f d_gy = (p2[0] - p0[0]) * twx0 + (p2[1] - p0[1]) * twx1 + (p2[2] - p0[2]) * twx2;
 
           px_buf[i] = p[0];
           py_buf[i] = p[1];
-          jac_buf[i] = std::abs(d_gx[0] * d_gy[1] - d_gx[1] * d_gy[0]);
+          jac_buf[i] = 0.25f * std::abs(d_gx[0] * d_gy[1] - d_gx[1] * d_gy[0]);
         }
 
         // Pass 2 (Central zone): Pixel accumulation from L1 buffers

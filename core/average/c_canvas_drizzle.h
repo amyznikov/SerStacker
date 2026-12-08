@@ -16,7 +16,7 @@
 enum CANVAS_MODE {
   CANVAS_MODE_FIXED,
   CANVAS_MODE_TRACKING,
-  CANVAS_MODE_MOSAIC,
+  // CANVAS_MODE_MOSAIC,
 };
 
 enum DRIZZLE_METHOD {
@@ -142,6 +142,11 @@ public:
   const c_canvas_drizzle_options & opts() const
   {
     return _opts;
+  }
+
+  CANVAS_MODE mode() const
+  {
+    return _opts.canvasMode;
   }
 
   DRIZZLE_METHOD method() const

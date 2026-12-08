@@ -67,6 +67,21 @@ c_frame_registration::image_preprocessor_function create_image_preprocessor(cons
   return preprocessor_func;
 }
 
+static cv::Rect computeNewBoundingBox(const c_image_transform::sptr & current_transform,
+    const cv::Size & current_src_image_size)
+{
+  const std::vector<cv::Point2f> current_image_corners = {
+      cv::Point2f(0, 0),
+      cv::Point2f(current_src_image_size.width, 0),
+      cv::Point2f(current_src_image_size.width, current_src_image_size.height),
+      cv::Point2f(0, current_src_image_size.height)
+  };
+
+  std::vector<cv::Point2f> ref_corners;
+  current_transform->forward_remap(current_image_corners, ref_corners);
+  return cv::minAreaRect(ref_corners).boundingRect();
+}
+
 }
 
 
@@ -425,41 +440,46 @@ bool c_image_stacking_pipeline::run_image_stacking()
   if( _stack_options.enable_registration || _master_options.generate_master_frame ) {
 
     // SETUP FRAME REGISTRATION
-
     cv::Mat reference_frame, reference_mask;
     double reference_timestamp = 0;
 
-    if( !create_reference_frame(reference_frame, reference_mask, &reference_timestamp) ) {
-      CF_ERROR("create_reference_frame() fails");
-      return false;
+    // For CANVAS_MODE_TRACKING the very first camera frame will set as initial reference
+    if( _stack_options.accumulation.drizzle.canvasMode != CANVAS_MODE_TRACKING ) {
+      if( !create_reference_frame(reference_frame, reference_mask, &reference_timestamp) ) {
+        CF_ERROR("create_reference_frame() fails");
+        return false;
+      }
     }
 
-    if ( !_stack_options.enable_registration || (_master_options.generate_master_frame && _master_options.stop_after_master_frame_generation) ) {
+    if( !_stack_options.enable_registration
+        || (_master_options.generate_master_frame && _master_options.stop_after_master_frame_generation) ) {
       _frame_registration.reset();
     }
     else {
-
-      if ( !(_frame_registration = create_frame_registration(_stack_options.registration)) ) {
+      if( !(_frame_registration = create_frame_registration(_stack_options.registration)) ) {
         CF_FATAL("create_frame_registration() fails");
         return false;
       }
 
-      if (reference_mask.empty() || reference_mask.type() == CV_8UC1 ) {
-      }
-      else if (reference_mask.channels() == 1 ){
-        cv::compare(reference_mask, 0, reference_mask, cv::CMP_GT);
-      }
-      else {
-        reduce_color_channels(reference_mask, cv::REDUCE_MIN);
-        cv::compare(reference_mask, 0, reference_mask, cv::CMP_GT);
-      }
+      if ( !reference_frame.empty() ) {
 
-      if ( !setup_stack_registration(_frame_registration, reference_frame, reference_mask) ) {
-        CF_ERROR("setup_frame_registration() fails");
-        return false;
-      }
+        if( reference_mask.empty() || reference_mask.type() == CV_8UC1 ) {
+        }
+        else if( reference_mask.channels() == 1 ) {
+          cv::compare(reference_mask, 0, reference_mask, cv::CMP_GT);
+        }
+        else {
+          reduce_color_channels(reference_mask, cv::REDUCE_MIN);
+          cv::compare(reference_mask, 0, reference_mask, cv::CMP_GT);
+        }
 
-      _frame_registration->set_reference_timestamp(reference_timestamp, true);
+        if( !setup_stack_registration(_frame_registration, reference_frame, reference_mask) ) {
+          CF_ERROR("setup_frame_registration() fails");
+          return false;
+        }
+
+        _frame_registration->set_reference_timestamp(reference_timestamp, true);
+      }
     }
   }
 
@@ -472,15 +492,11 @@ bool c_image_stacking_pipeline::run_image_stacking()
     });
 
     if( _stack_options.accumulation.enabled ) {
-      lock_guard lock(mutex());
+      // lock_guard lock(mutex());
       if( !setup_frame_accumulation(_stack_options.accumulation) ) {
         CF_ERROR("ERROR: setup_frame_accumulation(_stack_options) fails");
         return false;
       }
-//      if( !(_frame_accumulation = create_frame_accumulation(_stack_options.accumulation)) ) {
-//        CF_ERROR("ERROR: create_frame_accumulation(stack_accumulation_options_) fails");
-//        return false;
-//      }
     }
 
     //////////////////
@@ -928,7 +944,7 @@ bool c_image_stacking_pipeline::create_reference_frame(const c_input_sequence::s
 
 
 bool c_image_stacking_pipeline::accumulate_frame(cv::InputArray current_frame, cv::InputArray current_weights,
-    cv::InputArray current_remap, COLORID current_colorid)
+    cv::InputArray current_remap, COLORID current_colorid, const cv::Point & tl)
 {
   const COLORID colorid =
       _drizzle.method() == DRIZZLE_CFA ?
@@ -938,13 +954,13 @@ bool c_image_stacking_pipeline::accumulate_frame(cv::InputArray current_frame, c
   _drizzle.set_colorid(colorid);
 
   if( is_bayer_pattern(colorid) ) {
-    if( !_drizzle.add(_raw_bayer_image, current_weights, current_remap) ) {
+    if( !_drizzle.add(_raw_bayer_image, current_weights, current_remap, tl) ) {
       CF_ERROR(" _drizzle.add(_raw_bayer_image) fails");
       return false;
     }
   }
   else {
-    if( !_drizzle.add(current_frame, current_weights, current_remap) ) {
+    if( !_drizzle.add(current_frame, current_weights, current_remap, tl) ) {
       CF_ERROR(" _drizzle.add(current_frame) fails");
       return false;
     }
@@ -959,8 +975,11 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
 
   cv::Mat current_frame, current_grayscale_frame;
   cv::Mat current_mask, current_binary_mask, current_weights;
-  cv::Mat2f current_remap;
+  //cv::Mat2f current_remap;
   COLORID current_colorid = COLORID_UNKNOWN;
+
+  cv::Mat current_reference_frame, current_reference_mask, current_reference_weights;
+  cv::Rect current_reference_crop;
 
 #define DUMP_TRANS 0
 #if DUMP_TRANS
@@ -1152,86 +1171,117 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
 
     if ( _frame_registration ) {
 
+      bool need_registration = true;
 
       _frame_registration->set_current_timestamp(input_sequence->last_ts(),
           input_sequence->has_last_ts());
 
-      CF_DEBUG("[F %d] CALL REGISTER", curpos);
-
-      const bool registered =
-          _frame_registration->register_frame(current_grayscale_frame,
-              current_binary_mask);
-
-      CF_DEBUG("[F %d] REGISTERED=%d", curpos, registered);
-
-      if( canceled() ) {
-        set_status_msg("canceled");
-        break;
-      }
-
-      if ( !save_feature_video(curpos) )  {
-        CF_ERROR("save_feature_video() fails");
-        return false;
-      }
-
-      if( canceled() ) {
-        set_status_msg("canceled");
-        break;
-      }
-
-      if( !save_ecc_video(curpos) ) {
-        CF_ERROR("save_ecc_video() fails");
-        return false;
-      }
-
-      if( canceled() ) {
-        set_status_msg("canceled");
-        break;
-      }
-
-      if ( !save_sparse_matches_video(curpos) )  {
-        CF_ERROR("save_sparse_matches_video() fails");
-        return false;
-      }
-
-      if( canceled() ) {
-        set_status_msg("canceled");
-        break;
-      }
-
-      if( !registered ) {
-        CF_ERROR("[F %6d] register_frame() fails", curpos);
-        continue;
-      }
-
-      if ( !save_sparse_matches_blend_video(curpos) ) {
-        CF_ERROR("[F %6d] save_sparse_matches_video() fails\n",
-            _processed_frames + startpos);
-        return false;
-      }
-
-      if( canceled() ) {
-        set_status_msg("canceled");
-        break;
-      }
-
-
-      /////////////////
-#if DUMP_TRANS
-      if ( !fp.is_open() ) {
-        if ( !fp.open("/home/projects/temp/TE/TRANS.txt", "w") ) {
-          CF_ERROR("ERROR: can not write TRANS.txt: %s", strerror(errno));
+      if ( _drizzle.mode() == CANVAS_MODE_TRACKING ) {
+        if ( _drizzle.accumulated_frames() < 1 ) {
+          need_registration = false;
+          current_reference_crop = cv::Rect(0,0,0,0);
+        }
+        else if ( !_drizzle.getReferenceCrop(current_reference_frame, current_reference_mask, current_reference_crop) ) {
+          CF_ERROR("[F %d] getReferenceCrop() fails");
+          return false;
         }
         else {
-          fprintf(fp, "FRAME\tTx\tTy\n");
+          if( canceled() ) {
+            set_status_msg("canceled");
+            break;
+          }
+
+          CF_DEBUG("[F %d] call  setup_reference_frame(): %dx%d", curpos, current_reference_frame.cols, current_reference_frame.rows);
+          if ( !_frame_registration->setup_reference_frame(current_reference_frame, current_reference_mask) ) {
+            CF_ERROR("[F %d] setup_reference_frame() fails");
+            return false;
+          }
+
+          if( canceled() ) {
+            set_status_msg("canceled");
+            break;
+          }
         }
       }
-      if ( fp.is_open() ) {
-        const auto T = _frame_registration->image_transform()->translation();
-        fprintf(fp, "%6d\t%+12g\t%+12g\n", curpos, T(0), T(1));
+
+      if ( need_registration ) {
+        CF_DEBUG("[F %d] CALL REGISTER", curpos);
+
+        const bool registered =
+            _frame_registration->register_frame(current_grayscale_frame,
+                current_binary_mask);
+
+        CF_DEBUG("[F %d] REGISTERED=%d", curpos, registered);
+
+        if( canceled() ) {
+          set_status_msg("canceled");
+          break;
+        }
+
+        if ( !save_feature_video(curpos) )  {
+          CF_ERROR("save_feature_video() fails");
+          return false;
+        }
+
+        if( canceled() ) {
+          set_status_msg("canceled");
+          break;
+        }
+
+        if( !save_ecc_video(curpos) ) {
+          CF_ERROR("save_ecc_video() fails");
+          return false;
+        }
+
+        if( canceled() ) {
+          set_status_msg("canceled");
+          break;
+        }
+
+        if ( !save_sparse_matches_video(curpos) )  {
+          CF_ERROR("save_sparse_matches_video() fails");
+          return false;
+        }
+
+        if( canceled() ) {
+          set_status_msg("canceled");
+          break;
+        }
+
+        if( !registered ) {
+          CF_ERROR("[F %6d] register_frame() fails", curpos);
+          continue;
+        }
+
+        if ( !save_sparse_matches_blend_video(curpos) ) {
+          CF_ERROR("[F %6d] save_sparse_matches_video() fails\n",
+              _processed_frames + startpos);
+          return false;
+        }
+
+        if( canceled() ) {
+          set_status_msg("canceled");
+          break;
+        }
+
+        /////////////////
+  #if DUMP_TRANS
+        if ( !fp.is_open() ) {
+          if ( !fp.open("/home/projects/temp/TE/TRANS.txt", "w") ) {
+            CF_ERROR("ERROR: can not write TRANS.txt: %s", strerror(errno));
+          }
+          else {
+            fprintf(fp, "FRAME\tTx\tTy\n");
+          }
+        }
+        if ( fp.is_open() ) {
+          const auto T = _frame_registration->image_transform()->translation();
+          fprintf(fp, "%6d\t%+12g\t%+12g\n", curpos, T(0), T(1));
+        }
+  #endif
+        /////////////////
       }
-#endif
-      /////////////////
+
 
       bool reset_reference_frame = false;
       if( !_generating_master_frame && _output_options.save_substacks && _output_options.substack_frames > 0 ) {
@@ -1283,7 +1333,7 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
 
       /////////////////
 
-      current_remap = _frame_registration->current_remap();
+      //current_remap = _frame_registration->current_remap();
     }
 
     /////////////////////////////////////////////////////////////////////////////////
@@ -1301,9 +1351,53 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
 
     /////////////////////////////////////////////////////////////////////////////////
 
-    if ( accumulation.enabled ) {
+    if ( accumulation.enabled || (_frame_registration && _drizzle.mode() == CANVAS_MODE_TRACKING)) {
 
-      if ( !accumulate_frame(current_frame, current_weights, current_remap, current_colorid) ) {
+      cv::Mat2f current_remap;
+      cv::Point tl;
+
+      if ( _frame_registration ) {
+
+        if ( _drizzle.mode() != CANVAS_MODE_TRACKING  ) {
+          current_remap = _frame_registration->current_remap();
+        }
+        else if ( !current_reference_crop.empty() ) {
+
+          const c_image_transform::sptr & current_transform =
+              _frame_registration->image_transform();
+
+          const cv::Rect rbox = current_reference_crop;
+          const cv::Rect newReferenceBBox = computeNewBoundingBox(current_transform, current_frame.size());
+
+          CF_DEBUG("[F %d] rbox: {x=%d y=%d w=%d h=%d}", _input_sequence->current_pos() - 1,
+              rbox.x, rbox.y,
+              rbox.width, rbox.height);
+
+          const cv::Vec2f oldCr = current_transform->Cr();
+          const cv::Vec2f newCr = oldCr - cv::Vec2f(newReferenceBBox.x, newReferenceBBox.y);
+
+          CF_DEBUG("[F %d] newReferenceBBox: {x=%d y=%d w=%d h=%d} Cr: {x=%g y=%g} -> {x=%g y=%g}",
+              _input_sequence->current_pos() - 1,
+              newReferenceBBox.x, newReferenceBBox.y,
+              newReferenceBBox.width, newReferenceBBox.height,
+              oldCr(0), oldCr(1),
+              newCr(0), newCr(1));
+
+          const cv::Rect newCanvasBox(newReferenceBBox.x + rbox.x, newReferenceBBox.y + rbox.y,
+              newReferenceBBox.width, newReferenceBBox.height);
+
+          CF_DEBUG("[F %d] newCanvasBox: {x=%d y=%d w=%d h=%d}", _input_sequence->current_pos() - 1,
+              newCanvasBox.x, newCanvasBox.y,
+              newCanvasBox.width, newCanvasBox.height);
+
+          current_transform->set_Cr(newCr);
+          current_transform->create_remap(newCanvasBox.size(), current_remap);
+          tl = newCanvasBox.tl();
+        }
+      }
+
+      CF_DEBUG("[F %d] call  accumulate_frame()", curpos);
+      if ( !accumulate_frame(current_frame, current_weights, current_remap, current_colorid, tl) ) {
         CF_DEBUG("[F %d] accumulate_frame() fails", curpos);
         return false;
       }

@@ -189,7 +189,7 @@ protected:
   //c_frame_accumulation::ptr create_frame_accumulation(const c_frame_accumulation_options & opts) const;
   bool setup_frame_accumulation(const c_frame_accumulation_options & opts);
   bool accumulate_frame(cv::InputArray current_frame, cv::InputArray current_weights,
-      cv::InputArray current_remap, COLORID colorid);
+      cv::InputArray current_remap, COLORID colorid, const cv::Point & tl = cv::Point());
 
   bool create_reference_frame(cv::Mat & reference_frame, cv::Mat & reference_mask, double * reference_timestamp);
 

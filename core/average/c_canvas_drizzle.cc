@@ -33,7 +33,7 @@ const c_enum_member * members_of<CANVAS_MODE>()
   static const c_enum_member members[] = {
       { CANVAS_MODE_FIXED, "FIXED", "" },
       { CANVAS_MODE_TRACKING, "TRACKING", "" },
-      { CANVAS_MODE_MOSAIC, "MOSAIC", "" },
+      //{ CANVAS_MODE_MOSAIC, "MOSAIC", "" },
       { CANVAS_MODE_FIXED } // default, must be last
   };
   return members;
@@ -357,15 +357,15 @@ cv::Size c_canvas_drizzle::computeRequiredAccSize(const cv::Size & unscaledInput
           std::max(minimumSize.height, requestedSize.height)));
     }
 
-    case CANVAS_MODE_MOSAIC: {
-      const int W = unscaledInputFramesize.width;
-      const int H = unscaledInputFramesize.height;
-      const int MARGIN = _opts.mosaicMode.FRAME_MARGIN;
-      const cv::Size minimumSize(W + 8 * MARGIN, H + 8 * MARGIN);
-      const cv::Size requestedSize(_opts.mosaicMode.canvasSize);
-      return scaleSize(cv::Size(std::max(minimumSize.width, requestedSize.width),
-          std::max(minimumSize.height, requestedSize.height)));
-    }
+//    case CANVAS_MODE_MOSAIC: {
+//      const int W = unscaledInputFramesize.width;
+//      const int H = unscaledInputFramesize.height;
+//      const int MARGIN = _opts.mosaicMode.FRAME_MARGIN;
+//      const cv::Size minimumSize(W + 8 * MARGIN, H + 8 * MARGIN);
+//      const cv::Size requestedSize(_opts.mosaicMode.canvasSize);
+//      return scaleSize(cv::Size(std::max(minimumSize.width, requestedSize.width),
+//          std::max(minimumSize.height, requestedSize.height)));
+//    }
   }
 
   // Bad canvas mode
@@ -383,9 +383,9 @@ void c_canvas_drizzle::maintainCanvasBoundaries(cv::Rect & accbbox)
     case CANVAS_MODE_TRACKING:
       accMargin = scaleMargin(_opts.trackingMode.FRAME_MARGIN);
       break;
-    case CANVAS_MODE_MOSAIC:
-      accMargin = scaleMargin(_opts.mosaicMode.FRAME_MARGIN);
-      break;
+//    case CANVAS_MODE_MOSAIC:
+//      accMargin = scaleMargin(_opts.mosaicMode.FRAME_MARGIN);
+//      break;
     default:
       return;
   }
@@ -499,8 +499,8 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
         break;
       }
 
-      case CANVAS_MODE_TRACKING:
-        case CANVAS_MODE_MOSAIC: {
+      //case CANVAS_MODE_MOSAIC:
+      case CANVAS_MODE_TRACKING: {
         if( _accumulated_frames > 0 ) {
           accTopLeft = scalePoint(tl);
         }
@@ -750,10 +750,10 @@ bool c_canvas_drizzle::getReferenceCrop(cv::OutputArray avg, cv::OutputArray mas
       break;
     }
 
-    case CANVAS_MODE_MOSAIC: {
-      CF_ERROR("FIXME: CANVAS_MODE_MOSAIC is not yet implemented");
-      return false;
-    }
+//    case CANVAS_MODE_MOSAIC: {
+//      CF_ERROR("FIXME: CANVAS_MODE_MOSAIC is not yet implemented");
+//      return false;
+//    }
 
     default:
       CF_ERROR("Bad canvasMode=%d", _opts.canvasMode);

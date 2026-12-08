@@ -539,6 +539,92 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
       break;
     }
 
+#if 1
+    case DRIZZLE_INTERPOLATE_LINEAR:
+    case DRIZZLE_INTERPOLATE_CUBIC:
+    case DRIZZLE_INTERPOLATE_AREA:
+    case DRIZZLE_INTERPOLATE_LANCZOS4:
+    case DRIZZLE_INTERPOLATE_NEAREST:
+      if ( !accDstROI.empty() ) {
+
+        const cv::InterpolationFlags interpolation = interpolationFlags(_opts.drizzleMethod);
+        const cv::Rect remappedValidROI(
+            accDstROI.x - accTopLeft.x,
+            accDstROI.y - accTopLeft.y,
+            accDstROI.width,
+            accDstROI.height);
+
+        cv::Mat remapped_src, remapped_weights;
+
+        if ( rmap.empty() ) { // No rmap given
+
+          if ( _opts.drizzleScale == DRIZZLE_SCALE_10x ) {
+            remapped_src = src.getMat()(remappedValidROI);
+            if ( !weights.empty() ) {
+              remapped_weights = weights.getMat()(remappedValidROI);
+            }
+          }
+          else {
+            cv::Mat resized_src, resized_weights;
+            cv::resize(src, resized_src, accGridSize, 0, 0, interpolation);
+            remapped_src = resized_src(remappedValidROI);
+
+            if ( !weights.empty() ) {
+              cv::resize(weights, resized_weights, accGridSize, 0, 0,
+                  weights.depth() == CV_8U ? cv::INTER_NEAREST : cv::INTER_LINEAR);
+              remapped_weights = resized_weights(remappedValidROI);
+            }
+          }
+        }
+        else { // The rmap is given
+
+          cv::Mat2f current_remap;
+          if ( _opts.drizzleScale == DRIZZLE_SCALE_10x ) {
+            current_remap = rmap.getMat();
+          }
+          else {
+            if ( !upscaleRemap(rmap, _rmap, accGridSize) ) {
+              CF_ERROR("upscaleRemap() fails");
+              return false;
+            }
+            current_remap = _rmap;
+          }
+
+          const cv::Mat2f valid_remap = current_remap(remappedValidROI);
+
+          if ( interpolation == cv::INTER_AREA ) {
+            if ( !areaRemap(src, weights, valid_remap, remapped_src, remapped_weights, -1, dropSize) ) {
+              CF_ERROR("areaRemap() fails");
+              return false;
+            }
+          }
+          else {
+            cv::remap(src, remapped_src, valid_remap, cv::noArray(), interpolation, cv::BORDER_REFLECT101);
+
+            if ( weights.empty() ) {
+              cv::remap(cv::Mat1b(src.size(), 255), remapped_weights, valid_remap, cv::noArray(),
+                  cv::INTER_NEAREST, cv::BORDER_CONSTANT);
+            }
+            else if ( weights.depth() == CV_8U ) {
+              cv::remap(weights, remapped_weights, valid_remap, cv::noArray(),
+                  cv::INTER_NEAREST, cv::BORDER_CONSTANT);
+            }
+            else {
+              cv::remap(weights, remapped_weights, valid_remap, cv::noArray(),
+                  cv::INTER_LINEAR, cv::BORDER_CONSTANT);
+            }
+          }
+        }
+
+        if ( !weighted_average_update(remapped_src, remapped_weights,
+            _acc(accDstROI), _cntr(accDstROI)) ) {
+          CF_ERROR("weighted_average_update() fails");
+          return false;
+        }
+      }
+      break;
+
+#else
     case DRIZZLE_INTERPOLATE_LINEAR:
       case DRIZZLE_INTERPOLATE_CUBIC:
       case DRIZZLE_INTERPOLATE_AREA:
@@ -558,7 +644,8 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
             cv::resize(src, remapped_src, accGridSize, 0, 0, interpolationFlags(_opts.drizzleMethod));
             if( !weights.empty() ) {
               cv::resize(weights, remapped_weights, accGridSize, 0, 0,
-                  weights.depth() == CV_8U ? cv::INTER_NEAREST : cv::INTER_LINEAR);
+                  weights.depth() == CV_8U ? cv::INTER_NEAREST :
+                      cv::INTER_LINEAR);
             }
           }
         }
@@ -610,6 +697,7 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
         }
       }
       break;
+#endif
 
     default:
       CF_ERROR("Bad or not supported drizzle method %d requested", _opts.drizzleMethod);

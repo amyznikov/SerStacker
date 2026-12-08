@@ -7,6 +7,8 @@
 #include "rgb_drizzle.h"
 #include <core/proc/pixtype.h>
 #include <core/proc/run-loop.h>
+#include <opencv2/core/hal/intrin.hpp>
+#include <opencv2/core/cvdef.h>
 #include <core/debug.h>
 
 #ifndef ALWAYS_INLINE
@@ -19,56 +21,16 @@
 #endif
 #endif // ALWAYS_INLINE
 
+#ifndef CV_LIKELY
+#if defined(__GNUC__) || defined(__clang__)
+#  define CV_LIKELY(x) __builtin_expect(!!(x), 1)
+#else
+#  define CV_LIKELY(x) (x)
+#endif
+#endif // CV_LIKELY
 ///////////////////////////////////////////////////////////////////////////////////////////////////////
 
 namespace {
-
-// Precompute pixel weights and the boundaries for Quadratic B-spline interpolation on rmap grid
-struct alignas(16) XTap
-{
-  int x0;
-  float wx0;
-  float wx1;
-  float wx2;
-};
-
-static void generate_xtabs(const int grid_width, const int dst_width, const float step_x,
-    std::vector<XTap> & xtabs, int & out_x_begin, int & out_x_end)
-{
-  int x_begin = 0;
-  int x_end = dst_width;
-
-  const int max_x = grid_width - 1;
-  const float offset_x = 0.5f * step_x - 0.5f;
-
-  xtabs.resize(dst_width);
-
-  for ( int x = 0; x < dst_width; ++x ) {
-    const float fx = float(x) * step_x + offset_x;
-    const int xc = (int)std::floor(fx + 0.5f);
-    const float dx = fx - xc; // [-0.5, 0.5]
-
-    if( xc - 1 < 0 ) {
-      x_begin = x + 1;
-    }
-    if( xc + 1 > max_x && x < x_end ) {
-      x_end = x;
-    }
-
-    XTap & tap = xtabs[x];
-    tap.x0 = xc - 1;
-    tap.wx0 = 0.5f * (0.5f - dx) * (0.5f - dx);
-    tap.wx1 = 0.75f - dx * dx;
-    tap.wx2 = 0.5f * (0.5f + dx) * (0.5f + dx);
-  }
-
-  if( x_begin > x_end ) {
-    x_begin = x_end;
-  }
-
-  out_x_begin = x_begin;
-  out_x_end = x_end;
-}
 
 struct XTabsSoA
 {
@@ -104,7 +66,7 @@ static void generate_xtabs(const int grid_width, const int dst_width, const floa
 
   for ( int x = 0; x < dst_width; ++x ) {
     const float fx = float(x) * step_x + offset_x;
-    const int xc = (int)std::floor(fx + 0.5f);
+    const int xc = cvFloor(fx + 0.5f);
     const float dx = fx - xc; // [-0.5, 0.5]
 
     if( xc - 1 < 0 ) {
@@ -128,6 +90,30 @@ static void generate_xtabs(const int grid_width, const int dst_width, const floa
   out_x_end = x_end;
 }
 
+template<class _Tp>
+static ALWAYS_INLINE
+cv::v_float32x4 load_pixel_as_f32x4(const _Tp * __restrict ptr)
+{
+  if constexpr ( std::is_same_v<_Tp, float> ) {
+    return cv::vx_load(ptr);
+  }
+  else if constexpr ( std::is_same_v<_Tp, uint8_t> ) {
+    return cv::v_cvt_f32(cv::v_reinterpret_as_s32(cv::vx_load_expand_q(ptr)));
+  }
+  else if constexpr ( std::is_same_v<_Tp, uint16_t> ) {
+    return cv::v_cvt_f32(cv::v_reinterpret_as_s32(cv::vx_load_expand(ptr)));
+  }
+  else if constexpr ( std::is_same_v<_Tp, int16_t> ) {
+    return cv::v_cvt_f32(cv::vx_load_expand(ptr));
+  }
+  else if constexpr ( std::is_same_v<_Tp, int32_t> ) {
+    return cv::v_cvt_f32(cv::vx_load(ptr));
+  }
+  else {
+    return cv::v_float32x4(float(ptr[0]), float(ptr[1]), float(ptr[2]), 0.f);
+  }
+}
+
 template<class _Tp, class _Tpw, bool _PerChannelCounter, int src_channels>
 static ALWAYS_INLINE
 void accumulate_pixel(float px, float py, const float jac_det,
@@ -138,10 +124,150 @@ void accumulate_pixel(float px, float py, const float jac_det,
     float * __restrict accp, float * __restrict cntrp)
 {
   constexpr bool has_input_weights = !std::is_void_v<_Tpw>;
-  const float in_bounds = float(((px >= -0.5f) & (px <= src_cols - 0.5f) & (py >= -0.5f) & (py <= src_rows - 0.5f)));
 
-  const int sx0 = (int)std::floor(px), sy0 = (int)std::floor(py);
-  const int sx1 = sx0 + 1, sy1 = sy0 + 1;
+  //  const int sx0 = (int) std::floor(px);
+  //  const int sy0 = (int) std::floor(py);
+  const int sx0 = cvFloor(px);
+  const int sy0 = cvFloor(py);
+  const int sx1 = sx0 + 1;
+  const int sy1 = sy0 + 1;
+
+  const float ax0 = px - half_src_step, ax1 = px + half_src_step;
+  const float ay0 = py - half_src_step, ay1 = py + half_src_step;
+
+  // Fast-path: strictly inside image bounds (safe for 4-element SIMD loads even for 3-channel BGR)
+  if ( CV_LIKELY(sx0 >= 0 && sx0 < src_cols - 2 && sy0 >= 0 && sy0 < src_rows - 1) ) {
+    const _Tp * const __restrict src0 = (const _Tp*) (src_base + sy0 * src_stride);
+    const _Tp * const __restrict src1 = (const _Tp*) (src_base + sy1 * src_stride);
+    const _Tp * const __restrict s00 = src0 + sx0 * src_channels;
+    const _Tp * const __restrict s01 = src0 + sx1 * src_channels;
+    const _Tp * const __restrict s10 = src1 + sx0 * src_channels;
+    const _Tp * const __restrict s11 = src1 + sx1 * src_channels;
+
+    const float wx0 = std::max(0.0f, std::min(ax1, sx0 + half_drop) - std::max(ax0, sx0 - half_drop));
+    const float wx1 = std::max(0.0f, std::min(ax1, sx1 + half_drop) - std::max(ax0, sx1 - half_drop));
+    const float wy0 = std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop));
+    const float wy1 = std::max(0.0f, std::min(ay1, sy1 + half_drop) - std::max(ay0, sy1 - half_drop));
+
+    if constexpr ( !has_input_weights ) {
+      const float w00 = wy0 * wx0 * jac_det;
+      const float w01 = wy0 * wx1 * jac_det;
+      const float w10 = wy1 * wx0 * jac_det;
+      const float w11 = wy1 * wx1 * jac_det;
+      const float wsm = (w00 + w01 + w10 + w11);
+
+      if constexpr ( !_PerChannelCounter ) {
+        *cntrp += wsm;
+      }
+      else {
+        for( int c = 0; c < src_channels; ++c ) {
+          cntrp[c] += wsm;
+        }
+      }
+
+      if constexpr ( src_channels == 3 ) {
+        const cv::v_float32x4 v00 = load_pixel_as_f32x4(s00);
+        const cv::v_float32x4 v01 = load_pixel_as_f32x4(s01);
+        const cv::v_float32x4 v10 = load_pixel_as_f32x4(s10);
+        const cv::v_float32x4 v11 = load_pixel_as_f32x4(s11);
+
+        const float save3 = accp[3];
+        cv::v_float32x4 v_acc = cv::vx_load(accp);
+        v_acc = cv::v_fma(v00, cv::vx_setall_f32(w00), v_acc);
+        v_acc = cv::v_fma(v01, cv::vx_setall_f32(w01), v_acc);
+        v_acc = cv::v_fma(v10, cv::vx_setall_f32(w10), v_acc);
+        v_acc = cv::v_fma(v11, cv::vx_setall_f32(w11), v_acc);
+        cv::v_store(accp, v_acc);
+        accp[3] = save3;
+      }
+      else {
+        for( int c = 0; c < src_channels; ++c ) {
+          accp[c] += (s00[c] * w00 + s01[c] * w01 + s10[c] * w10 + s11[c] * w11);
+        }
+      }
+      return;
+    }
+    else if constexpr ( !_PerChannelCounter ) { // wmap_channels == 1, cntr_channels == 1
+      const _Tpw * const __restrict wm0 = (const _Tpw*) (wmap_base + sy0 * wmap_stride);
+      const _Tpw * const __restrict wm1 = (const _Tpw*) (wmap_base + sy1 * wmap_stride);
+
+      const float w00 = wy0 * wx0 * wm0[sx0] * jac_det;
+      const float w01 = wy0 * wx1 * wm0[sx1] * jac_det;
+      const float w10 = wy1 * wx0 * wm1[sx0] * jac_det;
+      const float w11 = wy1 * wx1 * wm1[sx1] * jac_det;
+      const float wsm = (w00 + w01 + w10 + w11);
+
+      *cntrp += wsm;
+      if constexpr ( src_channels == 3 ) {
+        const cv::v_float32x4 v00 = load_pixel_as_f32x4(s00);
+        const cv::v_float32x4 v01 = load_pixel_as_f32x4(s01);
+        const cv::v_float32x4 v10 = load_pixel_as_f32x4(s10);
+        const cv::v_float32x4 v11 = load_pixel_as_f32x4(s11);
+
+        const float save3 = accp[3];
+        cv::v_float32x4 v_acc = cv::vx_load(accp);
+        v_acc = cv::v_fma(v00, cv::vx_setall_f32(w00), v_acc);
+        v_acc = cv::v_fma(v01, cv::vx_setall_f32(w01), v_acc);
+        v_acc = cv::v_fma(v10, cv::vx_setall_f32(w10), v_acc);
+        v_acc = cv::v_fma(v11, cv::vx_setall_f32(w11), v_acc);
+        cv::v_store(accp, v_acc);
+        accp[3] = save3;
+      }
+      else {
+        for( int c = 0; c < src_channels; ++c ) {
+          accp[c] += (s00[c] * w00 + s01[c] * w01 + s10[c] * w10 + s11[c] * w11);
+        }
+      }
+      return;
+    }
+    else { // wmap_channels == cntr_channels == src_channels > 1
+      const _Tpw * const __restrict m00 = (const _Tpw*) (wmap_base + sy0 * wmap_stride) + sx0 * src_channels;
+      const _Tpw * const __restrict m01 = (const _Tpw*) (wmap_base + sy0 * wmap_stride) + sx1 * src_channels;
+      const _Tpw * const __restrict m10 = (const _Tpw*) (wmap_base + sy1 * wmap_stride) + sx0 * src_channels;
+      const _Tpw * const __restrict m11 = (const _Tpw*) (wmap_base + sy1 * wmap_stride) + sx1 * src_channels;
+
+      const float b00 = wy0 * wx0 * jac_det;
+      const float b01 = wy0 * wx1 * jac_det;
+      const float b10 = wy1 * wx0 * jac_det;
+      const float b11 = wy1 * wx1 * jac_det;
+
+      if constexpr ( src_channels == 3 ) {
+        const cv::v_float32x4 w00 = cv::v_mul(cv::vx_setall_f32(b00), load_pixel_as_f32x4(m00));
+        const cv::v_float32x4 w01 = cv::v_mul(cv::vx_setall_f32(b01), load_pixel_as_f32x4(m01));
+        const cv::v_float32x4 w10 = cv::v_mul(cv::vx_setall_f32(b10), load_pixel_as_f32x4(m10));
+        const cv::v_float32x4 w11 = cv::v_mul(cv::vx_setall_f32(b11), load_pixel_as_f32x4(m11));
+
+        const cv::v_float32x4 wsm = cv::v_add(cv::v_add(w00, w01), cv::v_add(w10, w11));
+        const float save_c3 = cntrp[3];
+        cv::v_store(cntrp, cv::v_add(cv::vx_load(cntrp), wsm));
+        cntrp[3] = save_c3;
+
+        const float save_a3 = accp[3];
+        cv::v_float32x4 v_acc = cv::vx_load(accp);
+        v_acc = cv::v_fma(load_pixel_as_f32x4(s00), w00, v_acc);
+        v_acc = cv::v_fma(load_pixel_as_f32x4(s01), w01, v_acc);
+        v_acc = cv::v_fma(load_pixel_as_f32x4(s10), w10, v_acc);
+        v_acc = cv::v_fma(load_pixel_as_f32x4(s11), w11, v_acc);
+        cv::v_store(accp, v_acc);
+        accp[3] = save_a3;
+      }
+      else {
+        for( int c = 0; c < src_channels; ++c ) {
+          const float w00 = b00 * m00[c];
+          const float w01 = b01 * m01[c];
+          const float w10 = b10 * m10[c];
+          const float w11 = b11 * m11[c];
+          const float wsm = (w00 + w01 + w10 + w11);
+          cntrp[c] += wsm;
+          accp[c] += (s00[c] * w00 + s01[c] * w01 + s10[c] * w10 + s11[c] * w11);
+        }
+      }
+      return;
+    }
+  }
+
+  // Fallback for image boundary pixels (with std::clamp and in_bounds)
+  const float in_bounds = float(((px >= -0.5f) & (px <= src_cols - 0.5f) & (py >= -0.5f) & (py <= src_rows - 0.5f)));
   const int ix0 = std::clamp(sx0, 0, src_cols - 1);
   const int iy0 = std::clamp(sy0, 0, src_rows - 1);
   const int ix1 = std::clamp(sx1, 0, src_cols - 1);
@@ -154,8 +280,6 @@ void accumulate_pixel(float px, float py, const float jac_det,
   const _Tp * const __restrict s10 = src1 + ix0 * src_channels;
   const _Tp * const __restrict s11 = src1 + ix1 * src_channels;
 
-  const float ax0 = px - half_src_step, ax1 = px + half_src_step;
-  const float ay0 = py - half_src_step, ay1 = py + half_src_step;
   const float wx0 = in_bounds * std::max(0.0f, std::min(ax1, sx0 + half_drop) - std::max(ax0, sx0 - half_drop));
   const float wx1 = in_bounds * std::max(0.0f, std::min(ax1, sx1 + half_drop) - std::max(ax0, sx1 - half_drop));
   const float wy0 = in_bounds * std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop));
@@ -174,14 +298,14 @@ void accumulate_pixel(float px, float py, const float jac_det,
         accp[c] += (s00[c] * w00 + s01[c] * w01 + s10[c] * w10 + s11[c] * w11);
       }
     }
-    else { // cntr_channels == src_channels > 1
+    else {
       for( int c = 0; c < src_channels; ++c ) {
         cntrp[c] += wsm;
         accp[c] += (s00[c] * w00 + s01[c] * w01 + s10[c] * w10 + s11[c] * w11);
       }
     }
   }
-  else if constexpr ( !_PerChannelCounter ) { // wmap_channels == 1, cntr_channels == 1
+  else if constexpr ( !_PerChannelCounter ) {
     const _Tpw * const __restrict wm0 = (const _Tpw*) (wmap_base + iy0 * wmap_stride);
     const _Tpw * const __restrict wm1 = (const _Tpw*) (wmap_base + iy1 * wmap_stride);
 
@@ -190,18 +314,16 @@ void accumulate_pixel(float px, float py, const float jac_det,
     const float w10 = wy1 * wx0 * wm1[ix0] * jac_det;
     const float w11 = wy1 * wx1 * wm1[ix1] * jac_det;
     const float wsm = (w00 + w01 + w10 + w11);
-
     *cntrp += wsm;
     for( int c = 0; c < src_channels; ++c ) {
       accp[c] += (s00[c] * w00 + s01[c] * w01 + s10[c] * w10 + s11[c] * w11);
     }
   }
-  else { // wmap_channels == cntr_channels == src_channels > 1
+  else {
     const _Tpw * const __restrict m00 = (const _Tpw*) (wmap_base + iy0 * wmap_stride) + ix0 * src_channels;
     const _Tpw * const __restrict m01 = (const _Tpw*) (wmap_base + iy0 * wmap_stride) + ix1 * src_channels;
     const _Tpw * const __restrict m10 = (const _Tpw*) (wmap_base + iy1 * wmap_stride) + ix0 * src_channels;
     const _Tpw * const __restrict m11 = (const _Tpw*) (wmap_base + iy1 * wmap_stride) + ix1 * src_channels;
-
     const float b00 = wy0 * wx0 * jac_det;
     const float b01 = wy0 * wx1 * jac_det;
     const float b10 = wy1 * wx0 * jac_det;
@@ -298,7 +420,8 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
   // Grid size in 1:1 unscaled coordinates (defined by rmap if present, otherwise by src)
   const cv::Mat2f rmap = _rmap.empty() ? cv::Mat2f() : _rmap.getMat();
   const cv::Size gridSize = rmap.empty() ? _src_image.size() : rmap.size();
-  const cv::Size dstSize((int)std::floor(gridSize.width * accScale + 1e-4f), (int)std::floor(gridSize.height * accScale + 1e-4f));
+  //const cv::Size dstSize((int)std::floor(gridSize.width * accScale + 1e-4f), (int)std::floor(gridSize.height * accScale + 1e-4f));
+  const cv::Size dstSize(cvFloor(gridSize.width * accScale + 1e-4f), cvFloor(gridSize.height * accScale + 1e-4f));
   if ( dstSize.width <= 0 || dstSize.height <= 0 ) {
     CF_ERROR("Invalid scaled dstSize (%dx%d)", dstSize.width, dstSize.height);
     return false;
@@ -311,6 +434,7 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
     // Completely outside accumulator boundaries - nothing to accumulate
     return true;
   }
+
 
   const cv::Mat src = _src_image.getMat();
   const uint8_t * const __restrict src_base = src.ptr();
@@ -394,7 +518,8 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
         }
       }
       else { // Quadratic B-spline interpolation on rmap grid
-        const int yc = (int)std::floor(rmap_y + 0.5f);
+        //const int yc = (int)std::floor(rmap_y + 0.5f);
+        const int yc = cvFloor(rmap_y + 0.5f);
         const float dy = rmap_y - yc; // [-0.5, 0.5]
 
         const int y0 = std::max(0, std::min(yc - 1, max_gy));

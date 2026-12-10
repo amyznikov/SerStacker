@@ -12,6 +12,7 @@
 #if HAVE_CFITSIO
 
 #include <core/proc/run-loop.h>
+#include <core/ssprintf.h>
 #include <core/debug.h>
 
 #ifdef _WIN32
@@ -460,35 +461,49 @@ const char* c_fits_file::colorid2fits(enum COLORID colorid)
 
 enum COLORID c_fits_file::fits2colorid(const char * cname)
 {
-  if( cname && *cname ) {
+  if ( cname && *cname ) {
 
-    constexpr static struct S {
-      const char * pattern;
-      enum COLORID colorid;
-    } known_colorids[] = {
-        { "RGGB", COLORID_BAYER_RGGB },
-        { "GRBG", COLORID_BAYER_GRBG },
-        { "GBRG", COLORID_BAYER_GBRG },
-        { "BGGR", COLORID_BAYER_BGGR },
-        { "CYYM", COLORID_BAYER_CYYM },
-        { "YCMY", COLORID_BAYER_YCMY },
-        { "YMCY", COLORID_BAYER_YMCY },
-        { "MYYC", COLORID_BAYER_MYYC },
+    // Trim leading spaces/quotes
+    while ( *cname == ' ' || *cname == '\t' || *cname == '\'' ) {
+      ++cname;
+    }
 
-        { "MONO", COLORID_MONO },
-        { "GRAY", COLORID_MONO },
-        { "GREY", COLORID_MONO },
-        { "RAW", COLORID_MONO },
-        { "RGB", COLORID_RGB },
-        { "BGR", COLORID_BGR },
-        { "BGRA", COLORID_BGRA },
+    // Find length without trailing spaces/quotes
+    size_t len = strlen(cname);
+    while ( len > 0 && (cname[len - 1] == ' ' || cname[len - 1] == '\t' || cname[len - 1] == '\'') ) {
+      --len;
+    }
 
-        { "OPTFLOW", COLORID_OPTFLOW },
-    };
+    if ( len > 0 ) {
+      constexpr static struct S {
+        const char * pattern;
+        enum COLORID colorid;
+      } known_colorids[] = {
+          { "RGGB", COLORID_BAYER_RGGB },
+          { "GRBG", COLORID_BAYER_GRBG },
+          { "GBRG", COLORID_BAYER_GBRG },
+          { "BGGR", COLORID_BAYER_BGGR },
+          { "CYYM", COLORID_BAYER_CYYM },
+          { "YCMY", COLORID_BAYER_YCMY },
+          { "YMCY", COLORID_BAYER_YMCY },
+          { "MYYC", COLORID_BAYER_MYYC },
 
-    for( uint i = 0; i < sizeof(known_colorids) / sizeof(known_colorids[0]); ++i ) {
-      if( strcasecmp(cname, known_colorids[i].pattern) == 0 ) {
-        return known_colorids[i].colorid;
+          { "MONO", COLORID_MONO },
+          { "GRAY", COLORID_MONO },
+          { "GREY", COLORID_MONO },
+          { "RAW", COLORID_MONO },
+          { "RGB", COLORID_RGB },
+          { "BGR", COLORID_BGR },
+          { "BGRA", COLORID_BGRA },
+
+          { "OPTFLOW", COLORID_OPTFLOW },
+      };
+
+      for ( uint i = 0; i < sizeof(known_colorids) / sizeof(known_colorids[0]); ++i ) {
+        if ( strlen(known_colorids[i].pattern) == len &&
+             strncasecmp(cname, known_colorids[i].pattern, len) == 0 ) {
+          return known_colorids[i].colorid;
+        }
       }
     }
   }
@@ -658,6 +673,8 @@ bool c_fits_reader::open(const std::string & filename)
     _colorid = fits2colorid(colortyp);
   }
 
+  CF_DEBUG("COLORTYP='%s' bayerpat='%s' _colorid=%d(%s)", colortyp, bayerpat, (int)_colorid, toCString(_colorid));
+
   // consistency check for _colorid and channels()
   if ( true ) {
     const int cn = channels();
@@ -706,6 +723,8 @@ bool c_fits_reader::read(cv::OutputArray outImage, int ddepth, cv::OutputArray o
     cv::Mat & dst = outImage.getMatRef();
     const int datatype = cvdepth2datatype(ddepth);
 
+    CF_DEBUG("cn=%d", cn);
+
     if ( cn == 1 ) {
       if ( !read_fits_plane(fp, datatype, 1, dst, _status = 0) ) {
         CF_ERROR("fits_read_pix() mono fails: %s", fits_errmsg(_status));
@@ -724,8 +743,8 @@ bool c_fits_reader::read(cv::OutputArray outImage, int ddepth, cv::OutputArray o
     else {
       std::vector<cv::Mat> planes(cn);
       for ( int i = 0; i < cn; ++i ) {
-        planes[i].create(size(), CV_MAKETYPE(ddepth, 1));
         const int target_idx = (cn == 3 && _colorid == COLORID_BGR) ? (2 - i) : i;
+        planes[target_idx].create(size(), CV_MAKETYPE(ddepth, 1));
         if ( !read_fits_plane(fp, datatype, i + 1, planes[target_idx], _status = 0) ) {
           CF_ERROR("fits_read_pix() plane %d fails: %s", i, fits_errmsg(_status));
           return false;
@@ -850,6 +869,22 @@ bool c_fits_writer::write(const std::string & filename, cv::InputArray image, en
     const char * bayer_str = colorid2fits(colorid);
     if ( bayer_str != nullptr ) {
       fits_write_key(fp, TSTRING, "BAYERPAT", (void*) bayer_str, "Bayer color pattern", &_status);
+    }
+  }
+  else if ( cn == 3 ) {
+    // Check if COLORTYP is not already provided in _header
+    bool has_colortyp = false;
+    for ( const auto & key : _header ) {
+      if ( strcasecmp(key.name.c_str(), "COLORTYP") == 0 ) {
+        has_colortyp = true;
+        break;
+      }
+    }
+    if ( !has_colortyp ) {
+      const char * color_str = colorid2fits((colorid == COLORID_RGB || colorid == COLORID_BGR) ? colorid : COLORID_BGR);
+      if ( color_str != nullptr ) {
+        fits_write_key(fp, TSTRING, "COLORTYP", (void*) color_str, "Color channel order", &_status);
+      }
     }
   }
 

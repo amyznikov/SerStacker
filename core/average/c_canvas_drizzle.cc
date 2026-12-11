@@ -5,12 +5,12 @@
  *      Author: amyznikov
  */
 #include "c_canvas_drizzle.h"
+#include "bilinear_splatting.h"
 #include "rgb_drizzle.h"
 #include "cfa_drizzle.h"
 #include "weighted_average.h"
 #include <core/settings/opencv_settings.h>
 #include <core/proc/upscale_remap.h>
-#include <core/proc/area_remap.h>
 #include <core/proc/pixtype.h>
 #include <core/proc/run-loop.h>
 #include <core/ssprintf.h>
@@ -43,6 +43,7 @@ template<>
 const c_enum_member * members_of<DRIZZLE_METHOD>()
 {
   static const c_enum_member members[] = {
+      { DRIZZLE_BILINEAR_SPLATTING, "BILINEAR_SPLATTING", "" },
       { DRIZZLE_RGB, "RGB_DRIZZLE", "" },
       { DRIZZLE_CFA, "CFA_DRIZZLE", "" },
       { DRIZZLE_INTERPOLATE_LINEAR, "INTERPOLATE_LINEAR", "" },
@@ -290,6 +291,24 @@ bool c_canvas_drizzle::validateInput(cv::InputArray _src, cv::InputArray _weight
   const bool cfa_input_expected = is_bayer_pattern(_colorid);
 
   switch (_opts.drizzleMethod) {
+    case DRIZZLE_BILINEAR_SPLATTING:
+      if( cfa_input_expected ) {
+        CF_ERROR("Bad combination of _colorid=%d and drizzle method=%d", _colorid, _opts.drizzleMethod);
+        return false;
+      }
+      out_required_acc_channels = src_channels;
+      out_required_cntr_channels = _weights.empty() ? 1 : _weights.channels();
+      return true;
+
+    case DRIZZLE_RGB:
+      if( cfa_input_expected ) {
+        CF_ERROR("Bad combination of _colorid=%d and drizzle method=%d", _colorid, _opts.drizzleMethod);
+        return false;
+      }
+      out_required_acc_channels = src_channels;
+      out_required_cntr_channels = _weights.empty() ? 1 : _weights.channels();
+      return true;
+
     case DRIZZLE_CFA:
       if( !cfa_input_expected ) {
         CF_ERROR("Bad combination of _colorid=%d and drizzle method=%d", _colorid, _opts.drizzleMethod);
@@ -306,15 +325,6 @@ bool c_canvas_drizzle::validateInput(cv::InputArray _src, cv::InputArray _weight
       }
       out_required_acc_channels = 3;
       out_required_cntr_channels = 3;
-      return true;
-
-    case DRIZZLE_RGB:
-      if( cfa_input_expected ) {
-        CF_ERROR("Bad combination of _colorid=%d and drizzle method=%d", _colorid, _opts.drizzleMethod);
-        return false;
-      }
-      out_required_acc_channels = src_channels;
-      out_required_cntr_channels = _weights.empty() ? 1 : _weights.channels();
       return true;
 
     case DRIZZLE_INTERPOLATE_LINEAR:
@@ -357,6 +367,7 @@ cv::Size c_canvas_drizzle::computeRequiredAccSize(const cv::Size & unscaledInput
           std::max(minimumSize.height, requestedSize.height)));
     }
 
+    // NOT IMPLEMENTED, DON'T USE
 //    case CANVAS_MODE_MOSAIC: {
 //      const int W = unscaledInputFramesize.width;
 //      const int H = unscaledInputFramesize.height;
@@ -524,6 +535,13 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
   const double dropSize = _opts.dropSize;
 
   switch (_opts.drizzleMethod) {
+    case DRIZZLE_BILINEAR_SPLATTING: {
+      if( !bilinear_splatting_accumulate(src, weights, _acc, _cntr, rmap, accScale, accTopLeft) ) {
+        CF_ERROR("rgb_drizzle_accumulate() fails");
+        return false;
+      }
+      break;
+    }
     case DRIZZLE_RGB: {
       if( !rgb_drizzle_accumulate(src, weights, _acc, _cntr, rmap, dropSize, accScale, accTopLeft) ) {
         CF_ERROR("rgb_drizzle_accumulate() fails");
@@ -539,7 +557,6 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
       break;
     }
 
-#if 1
     case DRIZZLE_INTERPOLATE_LINEAR:
     case DRIZZLE_INTERPOLATE_CUBIC:
     case DRIZZLE_INTERPOLATE_AREA:
@@ -547,12 +564,11 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
     case DRIZZLE_INTERPOLATE_NEAREST:
       if ( !accDstROI.empty() ) {
 
-        const cv::InterpolationFlags interpolation = interpolationFlags(_opts.drizzleMethod);
-        const cv::Rect remappedValidROI(
-            accDstROI.x - accTopLeft.x,
-            accDstROI.y - accTopLeft.y,
-            accDstROI.width,
-            accDstROI.height);
+        const cv::InterpolationFlags interpolation =
+            interpolationFlags(_opts.drizzleMethod);
+
+        const cv::Rect remappedValidROI(accDstROI.x - accTopLeft.x, accDstROI.y - accTopLeft.y,
+            accDstROI.width, accDstROI.height);
 
         cv::Mat remapped_src, remapped_weights;
 
@@ -590,29 +606,23 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
             current_remap = _rmap;
           }
 
-          const cv::Mat2f valid_remap = current_remap(remappedValidROI);
+          const cv::Mat2f valid_remap =
+              current_remap(remappedValidROI);
 
-          if ( interpolation == cv::INTER_AREA ) {
-            if ( !areaRemap(src, weights, valid_remap, remapped_src, remapped_weights, -1, dropSize) ) {
-              CF_ERROR("areaRemap() fails");
-              return false;
-            }
+          cv::remap(src, remapped_src, valid_remap, cv::noArray(),
+              interpolation, cv::BORDER_REFLECT101);
+
+          if ( weights.empty() ) {
+            cv::remap(cv::Mat1b(src.size(), 255), remapped_weights, valid_remap, cv::noArray(),
+                cv::INTER_NEAREST, cv::BORDER_CONSTANT);
+          }
+          else if ( weights.depth() == CV_8U ) {
+            cv::remap(weights, remapped_weights, valid_remap, cv::noArray(),
+                cv::INTER_NEAREST, cv::BORDER_CONSTANT);
           }
           else {
-            cv::remap(src, remapped_src, valid_remap, cv::noArray(), interpolation, cv::BORDER_REFLECT101);
-
-            if ( weights.empty() ) {
-              cv::remap(cv::Mat1b(src.size(), 255), remapped_weights, valid_remap, cv::noArray(),
-                  cv::INTER_NEAREST, cv::BORDER_CONSTANT);
-            }
-            else if ( weights.depth() == CV_8U ) {
-              cv::remap(weights, remapped_weights, valid_remap, cv::noArray(),
-                  cv::INTER_NEAREST, cv::BORDER_CONSTANT);
-            }
-            else {
-              cv::remap(weights, remapped_weights, valid_remap, cv::noArray(),
-                  cv::INTER_LINEAR, cv::BORDER_CONSTANT);
-            }
+            cv::remap(weights, remapped_weights, valid_remap, cv::noArray(),
+                cv::INTER_LINEAR, cv::BORDER_CONSTANT);
           }
         }
 
@@ -623,81 +633,6 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
         }
       }
       break;
-
-#else
-    case DRIZZLE_INTERPOLATE_LINEAR:
-      case DRIZZLE_INTERPOLATE_CUBIC:
-      case DRIZZLE_INTERPOLATE_AREA:
-      case DRIZZLE_INTERPOLATE_LANCZOS4:
-      case DRIZZLE_INTERPOLATE_NEAREST:
-      if( !accDstROI.empty() ) {
-
-        cv::Mat remapped_src, remapped_weights;
-        if( rmap.empty() ) {
-          if( _opts.drizzleScale == DRIZZLE_SCALE_10x ) {
-            remapped_src = src.getMat();
-            if( !weights.empty() ) {
-              remapped_weights = weights.getMat();
-            }
-          }
-          else {
-            cv::resize(src, remapped_src, accGridSize, 0, 0, interpolationFlags(_opts.drizzleMethod));
-            if( !weights.empty() ) {
-              cv::resize(weights, remapped_weights, accGridSize, 0, 0,
-                  weights.depth() == CV_8U ? cv::INTER_NEAREST :
-                      cv::INTER_LINEAR);
-            }
-          }
-        }
-        else {
-          cv::Mat current_remap;
-          if( _opts.drizzleScale == DRIZZLE_SCALE_10x ) {
-            current_remap = rmap.getMat();
-          }
-          else {
-            upscaleRemap(rmap, _rmap, accGridSize);
-            current_remap = _rmap;
-          }
-
-          const cv::InterpolationFlags interpolion = interpolationFlags(_opts.drizzleMethod);
-          if( interpolion == cv::INTER_AREA ) {
-            if( !areaRemap(src, weights, current_remap, remapped_src, remapped_weights, -1, dropSize) ) {
-              CF_ERROR("areaRemap() fails");
-              return false;
-            }
-          }
-          else {
-            cv::remap(src, remapped_src, current_remap, cv::noArray(), interpolion, cv::BORDER_REFLECT101);
-            if( weights.empty() ) {
-              cv::remap(cv::Mat1b(src.size(), 255), remapped_weights, current_remap, cv::noArray(),
-                  cv::INTER_NEAREST, cv::BORDER_CONSTANT);
-            }
-            else if( weights.depth() == CV_8U ) {
-              cv::remap(weights, remapped_weights, current_remap, cv::noArray(),
-                  cv::INTER_NEAREST, cv::BORDER_CONSTANT);
-            }
-            else {
-              cv::remap(weights, remapped_weights, current_remap, cv::noArray(),
-                  cv::INTER_LINEAR, cv::BORDER_CONSTANT);
-            }
-          }
-        }
-
-        const cv::Rect remappedValidROI(
-            accDstROI.x - accTopLeft.x,
-            accDstROI.y - accTopLeft.y,
-            accDstROI.width,
-            accDstROI.height);
-
-        if( !weighted_average_update(remapped_src(remappedValidROI),
-            remapped_weights.empty() ? cv::Mat() : remapped_weights(remappedValidROI),
-            _acc(accDstROI), _cntr(accDstROI)) ) {
-          CF_ERROR("weighted_average_update() fails");
-          return false;
-        }
-      }
-      break;
-#endif
 
     default:
       CF_ERROR("Bad or not supported drizzle method %d requested", _opts.drizzleMethod);
@@ -727,6 +662,13 @@ bool c_canvas_drizzle::compute_internal(const cv::Mat & acc, const cv::Mat & cnt
   INSTRUMENT_REGION("");
 
   switch (_opts.drizzleMethod) {
+    case DRIZZLE_BILINEAR_SPLATTING: {
+      if ( !bilinear_splatting_compute(acc, cntr, avg, mask, dscale, ddepth) ) {
+        CF_ERROR("rgb_drizzle_compute() fails");
+        return false;
+      }
+      break;
+    }
     case DRIZZLE_RGB: {
       if ( !rgb_drizzle_compute(acc, cntr, avg, mask, dscale, ddepth) ) {
         CF_ERROR("rgb_drizzle_compute() fails");
@@ -888,6 +830,9 @@ bool serialize_canvas_drizzle_options(c_config_setting section, bool save, c_can
   SERIALIZE_OPTION(section, save, opts, drizzleMethod);
   SERIALIZE_OPTION(section, save, opts, drizzleScale);
   SERIALIZE_OPTION(section, save, opts, dropSize);
+
+  if ( auto group = SERIALIZE_GROUP(section, save, "bilinear_splatting") ) {
+  }
   if ( auto group = SERIALIZE_GROUP(section, save, "rgb") ) {
   }
   if ( auto group = SERIALIZE_GROUP(section, save, "cfa") ) {
@@ -902,6 +847,7 @@ bool serialize_canvas_drizzle_options(c_config_setting section, bool save, c_can
   if ( auto group = SERIALIZE_GROUP(section, save, "mosaicMode") ) {
     SERIALIZE_OPTION(group, save, opts.mosaicMode, canvasSize);
   }
+
 
   return true;
 }

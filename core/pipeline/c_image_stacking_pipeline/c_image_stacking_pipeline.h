@@ -207,12 +207,12 @@ protected:
       const cv::Mat & output_image,
       const cv::Mat & output_mask);
 
-  bool save_preprocessed_video(const cv::Mat & current_frame, const cv::Mat & curren_mask, int seqindex);
+  bool save_preprocessed_video(const cv::Mat & current_frame, const cv::Mat & curren_mask, int seqindex, enum COLORID colorid);
   bool save_sparse_matches_blend_video(int seqindex);
   bool save_feature_video(int seqindex);
   bool save_ecc_video(int seqindex);
   bool save_eccflow_video(int seqindex);
-  bool save_aligned_video(const cv::Mat & current_frame, const cv::Mat & curren_mask, int seqindex);
+  bool save_aligned_video(const cv::Mat & current_frame, const cv::Mat & curren_mask, int seqindex, enum COLORID colorid);
   bool save_aligned_remap(const cv::Mat2f & rmap, int seqindex);
   bool save_incremental_video(int seqindex);
   bool save_accumulation_masks_video(const cv::Mat & current_frame, const cv::Mat & curren_mask, int seqindex);

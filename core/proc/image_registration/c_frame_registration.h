@@ -277,7 +277,7 @@ public: // artifacts
   const cv::Mat & current_ecc_mask() const;
 
   //const cv::Mat1f & current_transform() const;
-  const cv::Mat2f & current_remap() const;
+  const cv::Mat2f & current_remap();
 
 protected:
   virtual bool create_feature_image(cv::InputArray src, cv::InputArray srcmsk,
@@ -322,6 +322,7 @@ protected:
   image_preprocessor_function _ecc_image_preprocessor;
 
   cv::Mat2f _current_remap;
+  bool _is_valid_current_remap = false;
 
   c_image_registration_status _current_status;
 

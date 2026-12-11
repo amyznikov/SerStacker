@@ -20,6 +20,9 @@ enum CANVAS_MODE {
 };
 
 enum DRIZZLE_METHOD {
+  // using bilinear_splatting algo
+  DRIZZLE_BILINEAR_SPLATTING,
+
   // using rgb_drizzle algo
   DRIZZLE_RGB,
 
@@ -49,16 +52,12 @@ struct c_canvas_drizzle_options {
   DRIZZLE_SCALE drizzleScale = DRIZZLE_SCALE_10x;
   double dropSize = 1.0;
 
-  struct rgb_drizzle_options {
-  } rgb;
-
-  struct cfa_drizzle_options {
-  } cfa;
-
-  struct interpolate_options {
-  } interpolate;
+  //
+  // Canvas options
+  //
 
   struct fixed_mode_options {
+    // no options at this moment
   } fixedMode;
 
   struct tracking_mode_options {
@@ -70,6 +69,26 @@ struct c_canvas_drizzle_options {
     static constexpr int FRAME_MARGIN = 32;
     cv::Size canvasSize;
   } mosaicMode;
+
+  //
+  // Drizzle options
+  //
+
+  struct bilinear_splatting_options {
+    // no options at this moment
+  } bilinear_splatting;
+
+  struct rgb_drizzle_options {
+    // no options at this moment
+  } rgb;
+
+  struct cfa_drizzle_options {
+    // no options at this moment
+  } cfa;
+
+  struct interpolate_options {
+    // no options at this moment
+  } interpolate;
 
 };
 
@@ -83,10 +102,6 @@ static inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_cont
   ctlbind(ctls, "Drizzle Scale:",  ctx(&S::drizzleScale), "");
   ctlbind(ctls, "Drop size:",  ctx(&S::dropSize), "");
 
-  ctlbind_expandable_group(ctls, "Fixed mode options...", [&, ctx = CTL_CONTEXT(ctx, fixedMode)]() {
-    // no options at this moment
-  });
-
   ctlbind_expandable_group(ctls, "Tracking mode options...", [&, ctx = CTL_CONTEXT(ctx, trackingMode)]() {
     ctlbind(ctls, "Canvas Size:",  CTL_CONTEXT(ctx, canvasSize),
         "Specify unscaled canvas (accumulator) size in pixels");
@@ -96,6 +111,7 @@ static inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_cont
     ctlbind(ctls, "Canvas Size:",  CTL_CONTEXT(ctx, canvasSize),
         "Specify unscaled canvas (accumulator) size in pixels");
   });
+
 }
 
 bool serialize_canvas_drizzle_options(c_config_setting section, bool save,

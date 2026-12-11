@@ -269,6 +269,7 @@ static bool write_image(const std::string & filename, cv::InputArray image, cv::
 
     c_fits_writer fits;
 
+    CF_DEBUG("colorid=%d (%s)", (int)colorid, toCString(colorid));
     if( !fits.write(filename, image, colorid, mask) ) {
       CF_ERROR("c_fits_writer::write('%s') fails", filename.c_str());
       return false;

@@ -175,7 +175,7 @@ bool c_generic_image_processor_pipeline::save_processed_frame()
       const std::string output_filename =
           generate_output_filename(_output_options.processed_file_options.output_filename,
               "processed",
-              ".avi");
+              ".ser");
 
       const bool fOk =
           _processed_file_writer.open(output_filename,

@@ -428,8 +428,23 @@ const cv::Mat & c_frame_registration::current_ecc_mask() const
   return _ecch.current_mask();
 }
 
-const cv::Mat2f & c_frame_registration::current_remap() const
+const cv::Mat2f& c_frame_registration::current_remap()
 {
+  if( !_is_valid_current_remap ) {
+    if( !_image_transform ) {
+      CF_ERROR("APP BUG: _image_transform is null");
+    }
+    else if( !_image_transform->create_remap(_reference_frame_size, _current_remap) ) {
+      CF_ERROR("image_transform_->create_remap(size=%dx%d) fails",
+          _reference_frame_size.width, _reference_frame_size.height);
+    }
+    else if( _current_remap.size() != _reference_frame_size ) {
+      CF_ERROR("APP BUG: _image_transform->create_remap(size=%dx%d) returns unexpected map size %d%d",
+          _reference_frame_size.width, _reference_frame_size.height,
+          _current_remap.cols, _current_remap.rows);
+    }
+  }
+
   return _current_remap;
 }
 
@@ -551,7 +566,8 @@ bool c_frame_registration::setup_reference_frame(cv::InputArray _reference_image
   cv::Mat reference_ecc_image, reference_ecc_mask;
   cv::Mat reference_eccflow_mask;
 
-  _current_remap.release();
+  //_current_remap.release();
+  _is_valid_current_remap = false;
 
   if ( _reference_image.channels() == 1 ) {
     reference_image = _reference_image.getMat();
@@ -715,6 +731,7 @@ bool c_frame_registration::register_frame(cv::InputArray _current_image, cv::Inp
     }
   }
 
+  _is_valid_current_remap = false;
   _current_frame_size = current_image.size();
 
   _image_transform->set_reference_points(cv::Vec2f(_reference_frame_size.width / 2, _reference_frame_size.height / 2),
@@ -855,28 +872,32 @@ bool c_frame_registration::register_frame(cv::InputArray _current_image, cv::Inp
     _current_status.timings.ecc_align = (t1 = get_realtime_ms()) - t0, t0 = t1;
 
     have_transform = true;
+
+    if ( _options.ecc.image_scale == 1 ) {
+      _current_remap = _ecch.current_remap();
+      _is_valid_current_remap = true;
+    }
   }
 
   /////////////////////////////////////////////////////////////////////////////
 
-  t0 = get_realtime_ms();
+  if ( !_is_valid_current_remap && (_options.enable_eccflow_registration || dst.needed() || dstmask.needed()) ) {
+    t0 = get_realtime_ms();
+    if( !_image_transform->create_remap(_reference_frame_size, _current_remap) ) {
+      CF_ERROR("image_transform_->create_remap(size=%dx%d) fails",
+          _reference_frame_size.width, _reference_frame_size.height);
+      return false;
+    }
 
-  if( !_image_transform->create_remap(_reference_frame_size, _current_remap) ) {
-    CF_ERROR("image_transform_->create_remap(size=%dx%d) fails",
-        _reference_frame_size.width, _reference_frame_size.height);
-    return false;
+    if( _current_remap.size() != _reference_frame_size ) {
+      CF_ERROR("APP BUG: _image_transform->create_remap(size=%dx%d) returns unexpected map size %d%d",
+          _reference_frame_size.width, _reference_frame_size.height,
+          _current_remap.cols, _current_remap.rows);
+      return false;
+    }
+    _current_status.timings.create_remap = get_realtime_ms() - t0;
+    _is_valid_current_remap = true;
   }
-
-  if( _current_remap.size() != _reference_frame_size ) {
-    CF_ERROR("APP BUG: image_transform_->create_remap(size=%dx%d) returns unexpected map size %d%d",
-        _reference_frame_size.width, _reference_frame_size.height,
-        _current_remap.cols, _current_remap.rows);
-    return false;
-  }
-
-  _current_status.timings.create_remap = get_realtime_ms() - t0;
-
-  ///////////////
 
   if( _options.enable_eccflow_registration ) {
     INSTRUMENT_REGION("eccflow_registration");

@@ -21,7 +21,7 @@
 #include <core/proc/reduce_channels.h>
 #include <core/proc/fft.h>
 #include <core/proc/focus.h>
-#include <core/proc/area_remap.h>
+//#include <core/proc/area_remap.h>
 #include <core/proc/upscale_remap.h>
 #include <core/io/save_image.h>
 #include <core/io/load_image.h>
@@ -975,7 +975,6 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
 
   cv::Mat current_frame, current_grayscale_frame;
   cv::Mat current_mask, current_binary_mask, current_weights;
-  //cv::Mat2f current_remap;
   COLORID current_colorid = COLORID_UNKNOWN;
 
   cv::Mat current_reference_frame, current_reference_mask, current_reference_weights;
@@ -1081,7 +1080,8 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
       }
     }
     if( _output_options.save_preprocessed_frames ) {
-      if( !save_preprocessed_video(current_frame, current_mask, curpos) ) {
+      CF_DEBUG("X: current_colorid=%d (%s)", (int)(current_colorid), toCString(current_colorid));
+      if( !save_preprocessed_video(current_frame, current_mask, curpos, current_colorid) ) {
         CF_ERROR("save_preprocessed_video() fails");
         return false;
       }
@@ -1264,10 +1264,25 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
           break;
         }
 
+        if( _output_options.save_aligned_frames ) {
+
+          cv::Mat aligned_frame, aligned_mask;
+
+          _frame_registration->custom_remap(_frame_registration->current_remap(),
+              current_frame, aligned_frame, current_mask, aligned_mask,
+              ECC_INTER_LANCZOS4,
+              ECC_BORDER_REFLECT101);
+
+          if( !save_aligned_video(aligned_frame, aligned_mask, curpos, current_colorid) ) {
+            CF_ERROR("save_aligned_video() fails");
+            return false;
+          }
+        }
+
         /////////////////
   #if DUMP_TRANS
         if ( !fp.is_open() ) {
-          if ( !fp.open("/home/projects/temp/TE/TRANS.txt", "w") ) {
+          if ( !fp.open("/home/projects/temp/TE/TRANSLATIONS.txt", "w") ) {
             CF_ERROR("ERROR: can not write TRANS.txt: %s", strerror(errno));
           }
           else {
@@ -1396,7 +1411,7 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
         }
       }
 
-      CF_DEBUG("[F %d] call  accumulate_frame()", curpos);
+      CF_DEBUG("[F %d] call  accumulate_frame(): current_remap: %dx%d tl=%d,%d", curpos, current_remap.cols, current_remap.rows, tl.x, tl.y);
       if ( !accumulate_frame(current_frame, current_weights, current_remap, current_colorid, tl) ) {
         CF_DEBUG("[F %d] accumulate_frame() fails", curpos);
         return false;
@@ -2168,7 +2183,8 @@ bool c_image_stacking_pipeline::copy_parameters(const c_image_processing_pipelin
 }
 
 
-bool c_image_stacking_pipeline::save_preprocessed_video(const cv::Mat & current_frame, const cv::Mat & current_mask, int seqindex)
+bool c_image_stacking_pipeline::save_preprocessed_video(const cv::Mat & current_frame, const cv::Mat & current_mask,
+    int seqindex, enum COLORID colorid)
 {
   if ( !_output_options.save_preprocessed_frames ) {
     return true;
@@ -2183,7 +2199,7 @@ bool c_image_stacking_pipeline::save_preprocessed_video(const cv::Mat & current_
   const bool fOK =
       add_output_writer(writer, output_opts,
           ssprintf(".preproc%s",_generating_master_frame ? "-master" : ""),
-          ".avi");
+          ".ser");
 
   if( !fOK ) {
     CF_ERROR("Can not open output writer '%s'",
@@ -2191,7 +2207,7 @@ bool c_image_stacking_pipeline::save_preprocessed_video(const cv::Mat & current_
     return false;
   }
 
-  return writer.write(current_frame, current_mask, seqindex);
+  return writer.write(current_frame, current_mask, seqindex, colorid);
 }
 
 
@@ -2376,7 +2392,7 @@ bool c_image_stacking_pipeline::save_eccflow_video(int seqindex)
   return true;
 }
 
-bool c_image_stacking_pipeline::save_aligned_video(const cv::Mat & current_frame, const cv::Mat & current_mask, int seqindex)
+bool c_image_stacking_pipeline::save_aligned_video(const cv::Mat & current_frame, const cv::Mat & current_mask, int seqindex, enum COLORID colorid)
 {
   if( _output_options.save_aligned_frames && !current_frame.empty() ) {
 
@@ -2392,7 +2408,7 @@ bool c_image_stacking_pipeline::save_aligned_video(const cv::Mat & current_frame
       return false;
     }
 
-    if ( !writer.write(current_frame, cv::noArray(), seqindex)) {
+    if ( !writer.write(current_frame, cv::noArray(), seqindex, colorid)) {
       CF_ERROR("writer.write() fails. current_frame: %dx%d depth=%d channels=%d. current_mask: %dx%d depth=%d channels=%d. ",
           current_frame.cols, current_frame.rows, current_frame.depth(), current_frame.channels(),
           current_mask.cols, current_mask.rows, current_mask.depth(), current_mask.channels());

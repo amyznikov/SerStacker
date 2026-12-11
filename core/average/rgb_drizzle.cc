@@ -8,7 +8,6 @@
 #include <core/proc/pixtype.h>
 #include <core/proc/run-loop.h>
 #include <opencv2/core/hal/intrin.hpp>
-#include <opencv2/core/cvdef.h>
 #include <core/debug.h>
 
 #ifndef ALWAYS_INLINE

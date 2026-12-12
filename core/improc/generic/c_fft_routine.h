@@ -25,7 +25,7 @@ public:
     DisplayReal,
     DisplayImag,
     DisplayPolar,
-    DisplayMagnitudePolar,
+    DisplayMagnitudePolar
     };
 
   bool serialize(c_config_setting settings, bool save) final;

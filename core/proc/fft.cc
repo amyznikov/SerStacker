@@ -4547,3 +4547,389 @@ double fftEstimateRadonOrientation(const cv::Mat1f & fftSpectrum,
 
   return angle;
 }
+
+
+/**
+ * @brief Computes 2D Phase Coherence map C(w) = Re(S1 * conj(S2)) / (|S1| * |S2|)
+ *        between two complex spectra (CV_32FC2).
+ *        Output values are in [-1.0, +1.0] (CV_32FC1).
+ */
+bool fftPhaseCoherence2D(cv::InputArray _cmplxSpectrum1, cv::InputArray _cmplxSpectrum2,
+    cv::OutputArray _dst, bool centerDC)
+{
+  if ( _cmplxSpectrum1.empty() || _cmplxSpectrum1.type() != CV_32FC2 ) {
+    CF_ERROR("Invalid argument: CV_32FC2 complex spectrum 1 is expected");
+    return false;
+  }
+
+  if ( _cmplxSpectrum2.empty() || _cmplxSpectrum2.type() != CV_32FC2 ) {
+    CF_ERROR("Invalid argument: CV_32FC2 complex spectrum 2 is expected");
+    return false;
+  }
+
+  if ( _cmplxSpectrum1.size() != _cmplxSpectrum2.size() ) {
+    CF_ERROR("Sizes of input spectrums %dx%d and %dx%d do not match",
+        _cmplxSpectrum1.cols(), _cmplxSpectrum1.rows(),
+        _cmplxSpectrum2.cols(), _cmplxSpectrum2.rows());
+    return false;
+  }
+
+  if ( _dst.fixedType() && _dst.type() != CV_32FC1 ) {
+    CF_ERROR("Invalid argument: CV_32FC1 output destination is expected");
+    return false;
+  }
+
+  if ( _dst.fixedSize() && _dst.size() != _cmplxSpectrum1.size() ) {
+    CF_ERROR("Invalid argument: output fixed size %dx%d does not match input size %dx%d",
+        _dst.cols(), _dst.rows(), _cmplxSpectrum1.cols(), _cmplxSpectrum1.rows());
+    return false;
+  }
+
+  static const float safe_min = std::numeric_limits<float>::min();
+
+  const cv::Size size = _cmplxSpectrum1.size();
+  const int rows = size.height;
+  const int cols = size.width;
+  const int cx = cols / 2;
+  const int cy = rows / 2;
+
+  const cv::Mat2f s1 = _cmplxSpectrum1.getMat();
+  const cv::Mat2f s2 = _cmplxSpectrum2.getMat();
+  const uint8_t * s1_base = s1.ptr();
+  const uint8_t * s2_base = s2.ptr();
+  const size_t s1_stride = s1.step;
+  const size_t s2_stride = s2.step;
+
+  cv::Mat1f dst = createOutOfPlace(_cmplxSpectrum1, _dst, size, CV_32FC1);
+  uint8_t * dst_base = dst.ptr();
+  const size_t dst_stride = dst.step;
+
+  parallel_for(0, rows, [=](const auto & range) {
+    for ( int y = rbegin(range); y < rend(range); ++y ) {
+      const int dst_y = centerDC ? ((y < cy) ? (y + rows - cy) : (y - cy)) : y;
+      const float * p1 = (const float *)(s1_base + y * s1_stride);
+      const float * p2 = (const float *)(s2_base + y * s2_stride);
+      float * __restrict outp = (float *)(dst_base + dst_y * dst_stride);
+
+      for ( int x = 0; x < cols; ++x, p1 += 2, p2 += 2 ) {
+        const int dst_x = centerDC ? ((x < cx) ? (x + cols - cx) : (x - cx)) : x;
+        const float a1 = p1[0];
+        const float b1 = p1[1];
+        const float a2 = p2[0];
+        const float b2 = p2[1];
+
+        const float mag2 = (a1 * a1 + b1 * b1) * (a2 * a2 + b2 * b2);
+        if ( mag2 > safe_min ) {
+          outp[dst_x] = (a1 * a2 + b1 * b2) / std::sqrt(mag2);
+        }
+        else {
+          outp[dst_x] = 0.0f;
+        }
+      }
+    }
+  });
+
+  assignOutOfPlace(_dst, dst);
+  return true;
+}
+
+/**
+ * @brief Single-pass 2D Phase Coherence map C(w) = Re(S1 * conj(S2)) / (|S1| * |S2|)
+ *        directly from two OpenCV CCS packed spectra (CV_32FC1).
+ *        Output values are in [-1.0, +1.0] (CV_32FC1).
+ */
+bool fftPhaseCoherence2DCCS(cv::InputArray _ccsSpectrum1, cv::InputArray _ccsSpectrum2,
+    cv::OutputArray _dst, bool centerDC)
+{
+  if ( _ccsSpectrum1.empty() || _ccsSpectrum1.type() != CV_32FC1 ) {
+    CF_ERROR("CV_32FC1 CCS packed input spectrum 1 expected");
+    return false;
+  }
+
+  if ( _ccsSpectrum2.empty() || _ccsSpectrum2.type() != CV_32FC1 ) {
+    CF_ERROR("CV_32FC1 CCS packed input spectrum 2 expected");
+    return false;
+  }
+
+  if ( _ccsSpectrum1.size() != _ccsSpectrum2.size() ) {
+    CF_ERROR("Sizes of input spectrums %dx%d and %dx%d do not match",
+        _ccsSpectrum1.cols(), _ccsSpectrum1.rows(),
+        _ccsSpectrum2.cols(), _ccsSpectrum2.rows());
+    return false;
+  }
+
+  if ( _dst.fixedType() && _dst.type() != CV_32FC1 ) {
+    CF_ERROR("CV_32FC1 output destination expected");
+    return false;
+  }
+
+  const int rows = _ccsSpectrum1.rows();
+  const int cols = _ccsSpectrum1.cols();
+  const int half_rows = (rows + 1) / 2;
+  const int half_cols = (cols + 1) / 2;
+  const bool has_even_rows = (rows & 1) == 0;
+  const bool has_even_cols = (cols & 1) == 0;
+
+  static const float safe_min = std::numeric_limits<float>::min();
+
+  const int shift_y = centerDC ? (rows / 2) : 0;
+  const int shift_x = centerDC ? (cols / 2) : 0;
+
+  const cv::Mat1f ccs1 = _ccsSpectrum1.getMat();
+  const cv::Mat1f ccs2 = _ccsSpectrum2.getMat();
+  const uint8_t * ccs1_base = ccs1.ptr();
+  const uint8_t * ccs2_base = ccs2.ptr();
+  const size_t ccs1_stride = ccs1.step;
+  const size_t ccs2_stride = ccs2.step;
+
+  cv::Mat1f dst = createOutOfPlaceSameSize(_ccsSpectrum1, _dst, CV_32FC1);
+  uint8_t * dst_base = dst.ptr();
+  const size_t dst_stride = dst.step;
+
+  parallel_for(0, rows, [=](const auto & range) {
+    for ( int y = rbegin(range); y < rend(range); ++y ) {
+
+      const int dst_y = ((y + shift_y) < rows) ? (y + shift_y) : (y + shift_y - rows);
+      float * __restrict outp = (float *)(dst_base + dst_y * dst_stride);
+
+      // 1. DC column (X = 0)
+      if ( true ) {
+        const int dst_x = shift_x;
+        float a1 = 0.0f, b1 = 0.0f;
+        float a2 = 0.0f, b2 = 0.0f;
+
+        if ( y == 0 ) {
+          a1 = *((const float *)(ccs1_base + 0 * ccs1_stride));
+          a2 = *((const float *)(ccs2_base + 0 * ccs2_stride));
+        }
+        else if ( has_even_rows && y == rows / 2 ) {
+          a1 = *((const float *)(ccs1_base + (rows - 1) * ccs1_stride));
+          a2 = *((const float *)(ccs2_base + (rows - 1) * ccs2_stride));
+        }
+        else if ( y < half_rows ) {
+          a1 = *((const float *)(ccs1_base + (2 * y - 1) * ccs1_stride));
+          b1 = *((const float *)(ccs1_base + (2 * y) * ccs1_stride));
+          a2 = *((const float *)(ccs2_base + (2 * y - 1) * ccs2_stride));
+          b2 = *((const float *)(ccs2_base + (2 * y) * ccs2_stride));
+        }
+        else {
+          const int sym_y = rows - y;
+          a1 = *((const float *)(ccs1_base + (2 * sym_y - 1) * ccs1_stride));
+          b1 = -*((const float *)(ccs1_base + (2 * sym_y) * ccs1_stride));
+          a2 = *((const float *)(ccs2_base + (2 * sym_y - 1) * ccs2_stride));
+          b2 = -*((const float *)(ccs2_base + (2 * sym_y) * ccs2_stride));
+        }
+
+        const float mag2 = (a1 * a1 + b1 * b1) * (a2 * a2 + b2 * b2);
+        outp[dst_x] = (mag2 > safe_min) ? ((a1 * a2 + b1 * b2) / std::sqrt(mag2)) : 0.0f;
+      }
+
+      // 2. Inner columns (0 < X < N/2)
+      const float * ccsp1 = (const float *)(ccs1_base + y * ccs1_stride);
+      const float * ccsp2 = (const float *)(ccs2_base + y * ccs2_stride);
+      const float * ccsp1_sym = (const float *)(ccs1_base + (y ? (rows - y) : 0) * ccs1_stride);
+      const float * ccsp2_sym = (const float *)(ccs2_base + (y ? (rows - y) : 0) * ccs2_stride);
+
+      for ( int x = 1; x < half_cols; ++x ) {
+        // Current element (x)
+        if ( true ) {
+          const int dst_x = ((x + shift_x) < cols) ? (x + shift_x) : (x + shift_x - cols);
+          const float a1 = ccsp1[2 * x - 1];
+          const float b1 = ccsp1[2 * x];
+          const float a2 = ccsp2[2 * x - 1];
+          const float b2 = ccsp2[2 * x];
+          const float mag2 = (a1 * a1 + b1 * b1) * (a2 * a2 + b2 * b2);
+          outp[dst_x] = (mag2 > safe_min) ? ((a1 * a2 + b1 * b2) / std::sqrt(mag2)) : 0.0f;
+        }
+
+        // Symmetrical element (sym_x)
+        if ( true ) {
+          const int sym_x = cols - x;
+          const int dst_sym_x = ((sym_x + shift_x) < cols) ? (sym_x + shift_x) : (sym_x + shift_x - cols);
+          const float a1 = ccsp1_sym[2 * x - 1];
+          const float b1 = -ccsp1_sym[2 * x];
+          const float a2 = ccsp2_sym[2 * x - 1];
+          const float b2 = -ccsp2_sym[2 * x];
+          const float mag2 = (a1 * a1 + b1 * b1) * (a2 * a2 + b2 * b2);
+          outp[dst_sym_x] = (mag2 > safe_min) ? ((a1 * a2 + b1 * b2) / std::sqrt(mag2)) : 0.0f;
+        }
+      }
+
+      // 3. Nyquist column X = N/2
+      if ( has_even_cols ) {
+        const int last_ccs_col = cols - 1;
+        const int x = cols / 2;
+        const int dst_x = ((x + shift_x) < cols) ? (x + shift_x) : (x + shift_x - cols);
+        float a1 = 0.0f, b1 = 0.0f;
+        float a2 = 0.0f, b2 = 0.0f;
+
+        if ( y == 0 ) {
+          a1 = ((const float *)(ccs1_base + 0 * ccs1_stride))[last_ccs_col];
+          a2 = ((const float *)(ccs2_base + 0 * ccs2_stride))[last_ccs_col];
+        }
+        else if ( has_even_rows && y == rows / 2 ) {
+          a1 = ((const float *)(ccs1_base + (rows - 1) * ccs1_stride))[last_ccs_col];
+          a2 = ((const float *)(ccs2_base + (rows - 1) * ccs2_stride))[last_ccs_col];
+        }
+        else if ( y < half_rows ) {
+          a1 = ((const float *)(ccs1_base + (2 * y - 1) * ccs1_stride))[last_ccs_col];
+          b1 = ((const float *)(ccs1_base + (2 * y) * ccs1_stride))[last_ccs_col];
+          a2 = ((const float *)(ccs2_base + (2 * y - 1) * ccs2_stride))[last_ccs_col];
+          b2 = ((const float *)(ccs2_base + (2 * y) * ccs2_stride))[last_ccs_col];
+        }
+        else {
+          const int sym_y = rows - y;
+          a1 = ((const float *)(ccs1_base + (2 * sym_y - 1) * ccs1_stride))[last_ccs_col];
+          b1 = -((const float *)(ccs1_base + (2 * sym_y) * ccs1_stride))[last_ccs_col];
+          a2 = ((const float *)(ccs2_base + (2 * sym_y - 1) * ccs2_stride))[last_ccs_col];
+          b2 = -((const float *)(ccs2_base + (2 * sym_y) * ccs2_stride))[last_ccs_col];
+        }
+
+        const float mag2 = (a1 * a1 + b1 * b1) * (a2 * a2 + b2 * b2);
+        outp[dst_x] = (mag2 > safe_min) ? ((a1 * a2 + b1 * b2) / std::sqrt(mag2)) : 0.0f;
+      }
+    }
+  });
+
+  assignOutOfPlace(_dst, dst);
+  return true;
+}
+
+/**
+ * @brief Radial Fourier Shell/Ring Correlation (FSC) profile for packed OpenCV CCS spectra:
+ *        FSC(r) = sum_r Re(S1 * conj(S2)) / sqrt(sum_r |S1|^2 * sum_r |S2|^2)
+ *        Dimensionless radius: 0.0 at DC, 1.0 at frame edges, sqrt(2) at corners.
+ */
+bool fftRadialFSCCCS(const cv::Mat1f & ccsSpectrum1, const cv::Mat1f & ccsSpectrum2,
+    cv::Mat1f & outputProfile)
+{
+  INSTRUMENT_REGION("");
+
+  if ( ccsSpectrum1.empty() || ccsSpectrum2.empty() ) {
+    return false;
+  }
+
+  if ( ccsSpectrum1.size() != ccsSpectrum2.size() ) {
+    CF_ERROR("Sizes of input spectrums %dx%d and %dx%d do not match",
+        ccsSpectrum1.cols, ccsSpectrum1.rows,
+        ccsSpectrum2.cols, ccsSpectrum2.rows);
+    return false;
+  }
+
+  const int rows = ccsSpectrum1.rows;
+  const int cols = ccsSpectrum1.cols;
+  const int cx = cols / 2, cy = rows / 2;
+  const int Rmax = (int)(std::sqrt(cx * cx + cy * cy));
+  const int numBins = Rmax + 1;
+  const float scaleX = float(Rmax * M_SQRT1_2 / cx);
+  const float scaleY = float(Rmax * M_SQRT1_2 / cy);
+
+  std::vector<double> globalCross(numBins, 0.0);
+  std::vector<double> globalPow1(numBins, 0.0);
+  std::vector<double> globalPow2(numBins, 0.0);
+  std::mutex mtx;
+
+  const bool is_even_x = (cols % 2 == 0);
+  const bool is_even_y = (rows % 2 == 0);
+
+  const uint8_t * spec1_base = ccsSpectrum1.ptr();
+  const size_t spec1_stride = ccsSpectrum1.step;
+  const uint8_t * spec2_base = ccsSpectrum2.ptr();
+  const size_t spec2_stride = ccsSpectrum2.step;
+
+  parallel_for(0, rows, [=, &globalCross, &globalPow1, &globalPow2, &mtx](const auto & range) {
+
+    std::vector<double> localCross(numBins, 0.0);
+    std::vector<double> localPow1(numBins, 0.0);
+    std::vector<double> localPow2(numBins, 0.0);
+
+    double * __restrict lcrossp = localCross.data();
+    double * __restrict lpow1p = localPow1.data();
+    double * __restrict lpow2p = localPow2.data();
+
+    for ( int y = rbegin(range); y < rend(range); ++y ) {
+      const float * src1p = (const float *)(spec1_base + y * spec1_stride);
+      const float * src2p = (const float *)(spec2_base + y * spec2_stride);
+
+      int true_freq_y = 0;
+      bool is_pure_real_axis_point = false;
+      if ( y == 0 ) {
+        true_freq_y = 0;
+        is_pure_real_axis_point = true;
+      }
+      else if ( is_even_y && y == rows - 1 ) {
+        true_freq_y = rows / 2;
+        is_pure_real_axis_point = true;
+      }
+      else {
+        true_freq_y = ((y & 1) == 0) ? (y / 2) : ((y + 1) / 2);
+      }
+
+      // 1. DC (X = 0) Vertical axis
+      if ( true ) {
+        const float dy = true_freq_y * scaleY;
+        const int bin = (int)(dy);
+        const double v1 = src1p[0];
+        const double v2 = src2p[0];
+        const double w = is_pure_real_axis_point ? 1.0 : 2.0;
+
+        lcrossp[bin] += w * (v1 * v2);
+        lpow1p[bin] += w * (v1 * v1);
+        lpow2p[bin] += w * (v2 * v2);
+      }
+
+      // 2. Internal columns (X = 1 ... half_cols - 1)
+      if ( true ) {
+        const int half_cols = (cols + 1) / 2;
+        const float dy = float((y <= rows / 2) ? y : (rows - y)) * scaleY;
+        const float dy2 = dy * dy;
+
+        for ( int x = 1; x < half_cols; ++x ) {
+          const float dx = x * scaleX;
+          const int bin = (int)(std::sqrt(dx * dx + dy2));
+
+          const double a1 = src1p[2 * x - 1];
+          const double b1 = src1p[2 * x];
+          const double a2 = src2p[2 * x - 1];
+          const double b2 = src2p[2 * x];
+
+          lcrossp[bin] += 2.0 * (a1 * a2 + b1 * b2);
+          lpow1p[bin] += 2.0 * (a1 * a1 + b1 * b1);
+          lpow2p[bin] += 2.0 * (a2 * a2 + b2 * b2);
+        }
+      }
+
+      // 3. Nyquist column X = N/2
+      if ( is_even_x ) {
+        const int last_ccs_col = cols - 1;
+        const float dx = (cols / 2) * scaleX;
+        const float dy = true_freq_y * scaleY;
+        const int bin = (int)(std::sqrt(dx * dx + dy * dy));
+
+        const double v1 = src1p[last_ccs_col];
+        const double v2 = src2p[last_ccs_col];
+        const double w = is_pure_real_axis_point ? 1.0 : 2.0;
+
+        lcrossp[bin] += w * (v1 * v2);
+        lpow1p[bin] += w * (v1 * v1);
+        lpow2p[bin] += w * (v2 * v2);
+      }
+    }
+
+    std::lock_guard<std::mutex> lock(mtx);
+    for ( int b = 0; b < numBins; ++b ) {
+      globalCross[b] += lcrossp[b];
+      globalPow1[b] += lpow1p[b];
+      globalPow2[b] += lpow2p[b];
+    }
+  });
+
+  outputProfile.create(1, numBins);
+  float * __restrict dstp = outputProfile.ptr<float>(0);
+  for ( int i = 0; i < numBins; ++i ) {
+    const double denom = std::sqrt(globalPow1[i] * globalPow2[i]);
+    dstp[i] = (denom > 0.0) ? float(globalCross[i] / denom) : 0.0f;
+  }
+
+  return true;
+}

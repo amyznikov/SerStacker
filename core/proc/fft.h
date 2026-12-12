@@ -382,4 +382,28 @@ double fftEstimateRadonOrientation(const cv::Mat1f & fftSpectrum,
 
 
 
+/**
+ * @brief Computes 2D Phase Coherence map C(w) = Re(S1 * conj(S2)) / (|S1| * |S2|)
+ *        between two complex spectra (CV_32FC2).
+ *        Output values are in [-1.0, +1.0] (CV_32FC1).
+ */
+bool fftPhaseCoherence2D(cv::InputArray _cmplxSpectrum1, cv::InputArray _cmplxSpectrum2,
+    cv::OutputArray _dst, bool centerDC);
+
+/**
+ * @brief Single-pass 2D Phase Coherence map C(w) = Re(S1 * conj(S2)) / (|S1| * |S2|)
+ *        directly from two OpenCV CCS packed spectra (CV_32FC1).
+ *        Output values are in [-1.0, +1.0] (CV_32FC1).
+ */
+bool fftPhaseCoherence2DCCS(cv::InputArray _ccsSpectrum1, cv::InputArray _ccsSpectrum2,
+    cv::OutputArray _dst, bool centerDC);
+
+/**
+ * @brief Radial Fourier Shell/Ring Correlation (FSC) profile for packed OpenCV CCS spectra:
+ *        FSC(r) = sum_r Re(S1 * conj(S2)) / sqrt(sum_r |S1|^2 * sum_r |S2|^2)
+ *        Dimensionless radius: 0.0 at DC, 1.0 at frame edges, sqrt(2) at corners.
+ */
+bool fftRadialFSCCCS(const cv::Mat1f & ccsSpectrum1, const cv::Mat1f & ccsSpectrum2,
+    cv::Mat1f & outputProfile);
+
 #endif /* __fft_h__ */

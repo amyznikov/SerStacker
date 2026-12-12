@@ -40,14 +40,13 @@ public:
     DISPLAY_FILTERED_SPECTRUM_PHASE,
     DISPLAY_FILTERED_IMAGE,
 
-    DISPLAY_VLAP,
-
-    DISPLAY_SRC_SPECTRUM_P_MODULE,
-    DISPLAY_SRC_SPECTRUM_P_PHASE,
-    DISPLAY_SRC_SPECTRUM_S_MODULE,
-    DISPLAY_SRC_SPECTRUM_S_PHASE,
-    DISPLAY_SRC_SPECTRUM_V_MODULE,
-    DISPLAY_SRC_SPECTRUM_V_PHASE,
+//    DISPLAY_VLAP,
+//    DISPLAY_SRC_SPECTRUM_P_MODULE,
+//    DISPLAY_SRC_SPECTRUM_P_PHASE,
+//    DISPLAY_SRC_SPECTRUM_S_MODULE,
+//    DISPLAY_SRC_SPECTRUM_S_PHASE,
+//    DISPLAY_SRC_SPECTRUM_V_MODULE,
+//    DISPLAY_SRC_SPECTRUM_V_PHASE,
   };
 
   bool serialize(c_config_setting settings, bool save) final;
@@ -63,14 +62,14 @@ protected:
   {
     if ( !_enabled ) {
       _FILTER.release();
-      _VLAP.release();
+      // _VLAP.release();
     }
   }
 
 protected:
   FILTER _filterType = FILTER_GAUSSIAN;
   DISPLAY _display = DISPLAY_FILTERED_IMAGE;
-  bool _ppsDecomposition = false;
+  // bool _ppsDecomposition = false;
   bool _swapQuadrants = true;
   bool _lumaOnly = false;
 
@@ -138,7 +137,7 @@ protected:
     double gain = 1;
   } laplacian_lpass;
 
-  cv::Mat1f _VLAP;
+  // cv::Mat1f _VLAP;
   cv::Mat1f _FILTER;
 };
 

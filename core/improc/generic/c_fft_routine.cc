@@ -6,6 +6,7 @@
  */
 
 #include "c_fft_routine.h"
+#include <core/io/load_image.h>
 #include <core/proc/run-loop.h>
 #include <core/ssprintf.h>
 
@@ -91,6 +92,7 @@ const c_enum_member * members_of<c_fft_routine::DisplayType>()
       {c_fft_routine::DisplayImag, "Imag", "Display Imaginary part of spectrum"},
       {c_fft_routine::DisplayPolar, "Polar", "Display Polar"},
       {c_fft_routine::DisplayMagnitudePolar, "Magnitude in Polar coordinates", ""},
+
 //      {c_fft_routine::DisplayCCSTest3, "CCSTest3", "CCSTest3"},
 //      {c_fft_routine::DisplayCCSTest4, "CCSTest4", "CCSTest4"},
 //      {c_fft_routine::DisplayCCSTest5, "CCSTest5", "CCSTest5"},
@@ -108,7 +110,6 @@ void c_fft_routine::getcontrols(c_control_list & ctls, const ctlbind_context & c
    ctlbind(ctls, "dftComplex", ctx(&this_class::_dftComplex), "Set cv::DFT_COMPLEX_OUTPUT flag");
    ctlbind(ctls, "dftScale", ctx(&this_class::_dftScale), "Set cv::DFT_SCALE flag");
    ctlbind(ctls, "centerDC", ctx(&this_class::_centerDC), "");
-
 }
 
 bool c_fft_routine::serialize(c_config_setting settings, bool save)
@@ -155,7 +156,12 @@ bool c_fft_routine::process(cv::InputOutputArray image, cv::InputOutputArray mas
       if ( VLAP.size() != size ) {
         fftGenerateDiscreteLaplacianFilter(VLAP, size, false);
       }
-      fftPPSDecomposition(channels[c], VLAP, channels[c], cv::noArray());
+      if( _dftComplex ) {
+        fftPPSDecomposition(channels[c], VLAP, channels[c], cv::noArray());
+      }
+      else {
+        fftPPSDecompositionCCS(channels[c], VLAP, channels[c], cv::noArray());
+      }
     }
   }
 

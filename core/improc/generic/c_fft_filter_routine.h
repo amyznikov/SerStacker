@@ -18,18 +18,19 @@ public:
   DECLATE_IMAGE_PROCESSOR_CLASS_FACTORY(c_fft_filter_routine,
       "fft_filter", "");
 
-  enum FILTER {
-    FILTER_GAUSSIAN,
-    FILTER_EXPONENTIAL,
-    FILTER_LAPLACIAN,
-    FILTER_RAMP,
-    FILTER_BUTTERWORTH,
-    FILTER_BUTTERWORTH_BAND,
-    FILTER_GAUSSIAN_SHARP,
-    FILTER_LAPLACIAN_SHARP,
-    FILTER_MOFFAT,
-    FILTER_DUAL_MOFFAT
-  };
+//  enum FILTER {
+//    FILTER_GAUSSIAN,
+//    FILTER_EXPONENTIAL,
+//    FILTER_LAPLACIAN,
+//    FILTER_RAMP,
+//    FILTER_BUTTERWORTH,
+//    FILTER_BUTTERWORTH_BAND,
+//    FILTER_GAUSSIAN_SHARP,
+//    FILTER_LAPLACIAN_SHARP,
+//    FILTER_MOFFAT,
+//    FILTER_DUAL_MOFFAT,
+//    FILTER_DRIZZLE,
+//  };
 
   enum DISPLAY {
     DISPLAY_SRC_IMAGE,
@@ -39,14 +40,6 @@ public:
     DISPLAY_FILTERED_SPECTRUM_MODULE,
     DISPLAY_FILTERED_SPECTRUM_PHASE,
     DISPLAY_FILTERED_IMAGE,
-
-//    DISPLAY_VLAP,
-//    DISPLAY_SRC_SPECTRUM_P_MODULE,
-//    DISPLAY_SRC_SPECTRUM_P_PHASE,
-//    DISPLAY_SRC_SPECTRUM_S_MODULE,
-//    DISPLAY_SRC_SPECTRUM_S_PHASE,
-//    DISPLAY_SRC_SPECTRUM_V_MODULE,
-//    DISPLAY_SRC_SPECTRUM_V_PHASE,
   };
 
   bool serialize(c_config_setting settings, bool save) final;
@@ -62,16 +55,30 @@ protected:
   {
     if ( !_enabled ) {
       _FILTER.release();
-      // _VLAP.release();
     }
   }
 
 protected:
-  FILTER _filterType = FILTER_GAUSSIAN;
+  //FILTER _filterType = FILTER_GAUSSIAN;
   DISPLAY _display = DISPLAY_FILTERED_IMAGE;
-  // bool _ppsDecomposition = false;
+  double _Gain = 1;
   bool _swapQuadrants = true;
   bool _lumaOnly = false;
+  bool _Inverse = true;
+
+
+  bool enable_gaussian = false;
+  bool enable_exponential = false;
+  bool enable_laplacian = false;
+  bool enable_moffat = false;
+  bool enable_dual_moffat = false;
+  bool enable_ramp = false;
+  bool enable_butterworth = false;
+  bool enable_butterband = false;
+  bool enable_gaussian_sharp = false;
+  bool enable_laplacian_sharp = false;
+  //bool enable_laplacian_lpass = false;
+  bool enable_drizzle = false;
 
   struct c_gaussian_filter_opts {
     double sigma = 1;
@@ -100,8 +107,8 @@ protected:
     double halo_scale = 2.5;
     double beta2 = 2.5;
     double halo_weight = 0;
-    double gain = 5;
-    bool inverse = true;
+    double gain = 1;
+    bool inverse = false;
   } dual_moffat;
 
   struct c_ramp_filter_opts {
@@ -128,16 +135,25 @@ protected:
   } gaussian_sharp;
 
   struct c_laplacian_sharp_filter_opts {
-    double gain = 50;
+    double gain = 1;
     double bwrc = 1;
     double bworder = 4;
   } laplacian_sharp;
 
-  struct c_laplacian_lpass_filter_opts {
-    double gain = 1;
-  } laplacian_lpass;
+//  struct c_laplacian_lpass_filter_opts {
+//    double gain = 1;
+//  } laplacian_lpass;
 
-  // cv::Mat1f _VLAP;
+  struct c_drizzle_filter_opts {
+    double gain = 1;
+    double drizzle_scale = 1.0;
+    double drop_size = 1.0;
+    bool include_src_aperture = true;
+    bool include_acc_aperture = true;
+    bool inverse = false;
+  } drizzle;
+
+
   cv::Mat1f _FILTER;
 };
 

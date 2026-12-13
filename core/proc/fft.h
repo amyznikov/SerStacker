@@ -189,11 +189,13 @@ void fftCreateEllipticalApodizationWindow(cv::OutputArray _dst, const cv::Size &
 void fftGenerateInverseCrossFilter(const cv::Size & fftSize, const cv::Size & rectSize, cv::OutputArray dst,
     double _csigma = 0.5, double _calpha = 0.01, bool centerDC = false);
 
-
-bool fftGenerateDrizzleAntiGibbsFilter(cv::OutputArray dst, const cv::Size & fftSize,
-    double drizzle_scale, double pixfrac, double reg_lambda, double gain,
+// Space-to-Frequency Drizzle Stack Transfer Filter:
+// H(f) = sinc(drizzle_scale * f) * sinc(drop_size * drizzle_scale * f) * sinc(f)
+// where f is frequency in cycles per output (accumulator) pixel.
+bool fftGenerateDrizzleFilter(cv::OutputArray dst, const cv::Size & fftSize,
+    double drizzle_scale, double drop_size, bool includeSrcAperture, bool includeAccAperture,
+    double gain, bool inverse,
     bool centerDC);
-
 
 /**
 * @brief DFT with Virginie Moizan decomposition into periodic and smooth components (Periodic + Smooth) in Complex CV_32FC2 format.
@@ -405,5 +407,9 @@ bool fftPhaseCoherence2DCCS(cv::InputArray _ccsSpectrum1, cv::InputArray _ccsSpe
  */
 bool fftRadialFSCCCS(const cv::Mat1f & ccsSpectrum1, const cv::Mat1f & ccsSpectrum2,
     cv::Mat1f & outputProfile);
+
+
+bool fftInverseFilter(cv::InputArray _src, cv::OutputArray _dst,
+    double gain, bool wiener = false);
 
 #endif /* __fft_h__ */

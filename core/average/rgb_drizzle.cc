@@ -340,7 +340,6 @@ void accumulate_pixel(float px, float py, const float jac_det,
     }
   }
 }
-
 } // namespace
 
 

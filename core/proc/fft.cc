@@ -2367,8 +2367,13 @@ void fftGenerateInverseCrossFilter(const cv::Size & fftSize, const cv::Size & re
   });
 }
 
-bool fftGenerateDrizzleAntiGibbsFilter(cv::OutputArray dst, const cv::Size & fftSize,
-    double drizzle_scale, double pixfrac, double reg_lambda, double gain,
+
+// Space-to-Frequency Drizzle Stack Transfer Filter:
+// H(f) = sinc(drizzle_scale * f) * sinc(drop_size * drizzle_scale * f) * sinc(f)
+// where f is frequency in cycles per output (accumulator) pixel.
+bool fftGenerateDrizzleFilter(cv::OutputArray dst, const cv::Size & fftSize,
+    double drizzle_scale, double drop_size, bool includeSrcAperture, bool includeAccAperture,
+    double gain, bool inverse,
     bool centerDC)
 {
   if ( dst.fixedType() && dst.type() != CV_32FC1 ) {
@@ -2382,10 +2387,6 @@ bool fftGenerateDrizzleAntiGibbsFilter(cv::OutputArray dst, const cv::Size & fft
     return false;
   }
 
-  if ( drizzle_scale <= 0.0 ) {
-    drizzle_scale = 1.0;
-  }
-
   dst.create(fftSize, CV_32FC1);
   cv::Mat1f FILTER = dst.getMatRef();
 
@@ -2394,133 +2395,106 @@ bool fftGenerateDrizzleAntiGibbsFilter(cv::OutputArray dst, const cv::Size & fft
   const int cx = w / 2;
   const int cy = h / 2;
 
-  const float p = float(std::max(0.0, pixfrac));
-  const float inv_s = 1.0f / float(drizzle_scale);
-  const float nyq_src = 0.5f * float(drizzle_scale); // edge frequency in cycles/src_pixel
-  const float lambda = float(std::max(1e-6, reg_lambda));
-  const float fgain = float(gain);
+  const float s = float(drizzle_scale);
+  const float p = float(drop_size);
+  const float ps = p * s;
+  const float inv_w = 1.0f / float(w);
+  const float inv_h = 1.0f / float(h);
 
   std::vector<float> hx(w);
   std::vector<float> hy(h);
 
-  static const auto __sinc = [](float x) -> float {
-    if ( std::abs(x) < 1e-6f ) {
-      return 1.0f;
-    }
-    const float pix = float(CV_PI) * x;
-    return std::sin(pix) / pix;
-  };
-
-//  for ( int x = 0; x < w; ++x ) {
-//    const int fx_idx = centerDC ? x : (x < cx ? x + cx : x - cx);
-//    const float fx = (float(fx_idx - cx) / float(cx)) * nyq_src;
-//    hx[x] = __sinc(fx) * __sinc(p * fx) * __sinc(inv_s * fx);
-//  }
-//
-//  for ( int y = 0; y < h; ++y ) {
-//    const int fy_idx = centerDC ? y : (y < cy ? y + cy : y - cy);
-//    const float fy = (float(fy_idx - cy) / float(cy)) * nyq_src;
-//    hy[y] = __sinc(fy) * __sinc(p * fy) * __sinc(inv_s * fy);
-//  }
-
   for ( int x = 0; x < w; ++x ) {
     const int fx_idx = centerDC ? x : (x < cx ? x + cx : x - cx);
-    const float fx = (float(fx_idx - cx) / float(cx)) * nyq_src;
-    hx[x] = __sinc(p * fx) * __sinc(inv_s * fx);
+    const float fx = float(fx_idx - cx) * inv_w;
+
+    float v = 1.0f;
+    if ( ps != 0.0f && fx != 0.0f ) {
+      const float u = float(CV_PI) * ps * fx;
+      v *= std::sin(u) / u;
+    }
+    if ( includeSrcAperture && s != 0.0f && fx != 0.0f ) {
+      const float u = float(CV_PI) * s * fx;
+      v *= std::sin(u) / u;
+    }
+    if ( includeAccAperture && fx != 0.0f ) {
+      const float u = float(CV_PI) * fx;
+      v *= std::sin(u) / u;
+    }
+    hx[x] = v;
   }
 
   for ( int y = 0; y < h; ++y ) {
     const int fy_idx = centerDC ? y : (y < cy ? y + cy : y - cy);
-    const float fy = (float(fy_idx - cy) / float(cy)) * nyq_src;
-    hy[y] = __sinc(p * fy) * __sinc(inv_s * fy);
+    const float fy = float(fy_idx - cy) * inv_h;
+
+    float v = 1.0f;
+    if ( ps != 0.0f && fy != 0.0f ) {
+      const float u = float(CV_PI) * ps * fy;
+      v *= std::sin(u) / u;
+    }
+    if ( includeSrcAperture && s != 0.0f && fy != 0.0f ) {
+      const float u = float(CV_PI) * s * fy;
+      v *= std::sin(u) / u;
+    }
+    if ( includeAccAperture && fy != 0.0f ) {
+      const float u = float(CV_PI) * fy;
+      v *= std::sin(u) / u;
+    }
+    hy[y] = v;
   }
 
   const float * const hxp = hx.data();
   const float * const hyp = hy.data();
 
-  parallel_for(0, h, [=, &FILTER](const auto & range) {
-    for ( int y = rbegin(range); y < rend(range); ++y ) {
-      float * __restrict dstp = FILTER[y];
-      const float hy_val = hyp[y];
-      for ( int x = 0; x < w; ++x ) {
-        const float H = hxp[x] * hy_val;
-        dstp[x] = fgain * (H / (H * H + lambda));
+  if ( !inverse ) {
+    const float fgain = float(gain);
+    parallel_for(0, h, [=, &FILTER](const auto & range) {
+      for ( int y = rbegin(range); y < rend(range); ++y ) {
+        float * __restrict dstp = FILTER[y];
+        const float hy_val = hyp[y];
+        for ( int x = 0; x < w; ++x ) {
+          dstp[x] = fgain * hxp[x] * hy_val;
+        }
       }
-    }
-  });
+    });
+  }
+  else {
+#if 1
+    // Inverse form assuming H will always non-neative
+    const float eps = float(1.0 / (gain * gain));
+    const float num = 1.0f + eps;
+
+    parallel_for(0, h, [=, &FILTER](const auto & range) {
+      for ( int y = rbegin(range); y < rend(range); ++y ) {
+        float * __restrict dstp = FILTER[y];
+        const float hy_val = hyp[y];
+        for ( int x = 0; x < w; ++x ) {
+          const float H = hxp[x] * hy_val;
+          const float W = std::sqrt(num / (H * H + eps));
+          dstp[x] = W;
+        }
+      }
+    });
+#else
+    // Wiener form for negative H somewhere
+    const float eps = float(1.0 / gain);
+
+    parallel_for(0, h, [=, &FILTER](const auto & range) {
+      for ( int y = rbegin(range); y < rend(range); ++y ) {
+        float * __restrict dstp = FILTER[y];
+        const float hy_val = hyp[y];
+        for ( int x = 0; x < w; ++x ) {
+          const float H = hxp[x] * hy_val;
+          dstp[x] =  H / (H * H + eps);
+        }
+      }
+    });
+#endif
+  }
 
   return true;
 }
-
-//bool fftGenerateDrizzleAntiGibbsFilter(cv::OutputArray dst, const cv::Size & fftSize,
-//    double drizzle_scale, double taper_alpha, double gain,
-//    bool centerDC)
-//{
-//  if ( dst.fixedType() && dst.type() != CV_32FC1 ) {
-//    CF_ERROR("Bad output fixed type %d. Must be CV_32FC1", dst.type());
-//    return false;
-//  }
-//
-//  if ( dst.fixedSize() && dst.size() != fftSize ) {
-//    CF_ERROR("Bad output fixed size %dx%d. Must be fftSize=%dx%d", dst.cols(), dst.rows(),
-//        fftSize.width, fftSize.height);
-//    return false;
-//  }
-//
-//  if ( drizzle_scale <= 0.0 ) {
-//    drizzle_scale = 1.0;
-//  }
-//
-//  dst.create(fftSize, CV_32FC1);
-//  cv::Mat1f FILTER = dst.getMatRef();
-//
-//  const int w = fftSize.width;
-//  const int h = fftSize.height;
-//  const int cx = w / 2;
-//  const int cy = h / 2;
-//
-//  /*
-//   * Normalized frequency coordinates:
-//   *   At frame edge (|fx| = w/2 or |fy| = h/2), normalized frequency is 1.0 (output Nyquist = 0.5 * drizzle_scale).
-//   *   First physical pixel aperture zero is at f = 1.0 cycle/src_pixel -> r_cut = 2.0 / drizzle_scale.
-//   */
-//  const float r_cut = float(std::min(1.0, 2.0 / drizzle_scale));
-//  const float alpha = float(std::clamp(taper_alpha, 0.0, 1.0));
-//  const float r_pass = r_cut * (1.0f - alpha);
-//  const float roll_width = std::max(1e-6f, r_cut - r_pass);
-//  const float inv_roll = float(CV_PI) / roll_width;
-//
-//  const float sx = 1.0f / float(cx);
-//  const float sy = 1.0f / float(cy);
-//  const float fgain = float(gain);
-//
-//  parallel_for(0, h, [=, &FILTER](const auto & range) {
-//    for ( int y = rbegin(range); y < rend(range); ++y ) {
-//      float * __restrict dstp = FILTER[y];
-//      const int fy = centerDC ? y : (y < cy ? y + cy : y - cy);
-//      const float dy = (fy - cy) * sy;
-//      const float dy2 = dy * dy;
-//
-//      for ( int x = 0; x < w; ++x ) {
-//        const int fx = centerDC ? x : (x < cx ? x + cx : x - cx);
-//        const float dx = (fx - cx) * sx;
-//        const float r = std::sqrt(dx * dx + dy2);
-//
-//        float H = 0.0f;
-//        if ( r <= r_pass ) {
-//          H = 1.0f;
-//        }
-//        else if ( r < r_cut ) {
-//          H = 0.5f * (1.0f + std::cos((r - r_pass) * inv_roll));
-//        }
-//
-//        dstp[x] = fgain * H;
-//      }
-//    }
-//  });
-//
-//  return true;
-//}
 
 /**
  * Analytical computation of the 2D Complex CV_32FC2 spectrum V via 1D DFT of rows and columns.
@@ -4933,3 +4907,116 @@ bool fftRadialFSCCCS(const cv::Mat1f & ccsSpectrum1, const cv::Mat1f & ccsSpectr
 
   return true;
 }
+
+bool fftInverseFilter(cv::InputArray _src, cv::OutputArray _dst, double gain, bool wiener)
+{
+  if ( _src.empty() ) {
+    CF_ERROR("No input filter specified");
+    return false;
+  }
+
+  if ( _src.depth() != CV_32F ) {
+    CF_ERROR("Invalid src pixel depth %d. Only CV_32F is supported", _src.depth());
+    return false;
+  }
+
+  const float eps = float(1.0 / (gain * gain));
+  const float num = 1.0f + eps;
+
+  if ( _src.channels() == 1 ) {
+    // Assume real-valued filter
+
+    const cv::Mat1f src = _src.getMat();
+
+    _dst.create(src.size(), src.type());
+    cv::Mat1f dst = _dst.getMat();
+
+    const uint8_t * src_base = src.ptr();
+    const size_t src_stride = src.step;
+    uint8_t * dst_base = dst.ptr();
+    const size_t dst_stride = dst.step;
+
+    const int rows = src.rows;
+    const int cols = src.cols;
+
+    if ( wiener ) {
+      parallel_for(0, rows, [=](const auto & range) {
+        for ( int y = rbegin(range); y < rend(range); ++y ) {
+          const float * __restrict srcp = (const float *)(src_base + y * src_stride);
+          float * __restrict dstp = (float *)(dst_base + y * dst_stride);
+          for ( int x = 0; x < cols; ++x ) {
+            const float H = srcp[x];
+            dstp[x] = H / (H * H + eps);
+          }
+        }
+      });
+    }
+    else {
+      parallel_for(0, rows, [=](const auto & range) {
+        for ( int y = rbegin(range); y < rend(range); ++y ) {
+          const float * __restrict srcp = (const float *)(src_base + y * src_stride);
+          float * __restrict dstp = (float *)(dst_base + y * dst_stride);
+          for ( int x = 0; x < cols; ++x ) {
+            const float H = srcp[x];
+            dstp[x] = std::sqrt(num / (H * H + eps));
+          }
+        }
+      });
+    }
+  }
+  else if (_src.channels() == 2 ){
+    // Assume complex-valued filter
+
+    const cv::Mat2f src = _src.getMat();
+
+    _dst.create(src.size(), src.type());
+    cv::Mat2f dst = _dst.getMat();
+
+    const uint8_t * src_base = src.ptr();
+    const size_t src_stride = src.step;
+    uint8_t * dst_base = dst.ptr();
+    const size_t dst_stride = dst.step;
+
+    const int rows = src.rows;
+    const int cols = src.cols;
+
+    if ( wiener ) {
+      parallel_for(0, rows, [=](const auto & range) {
+        for ( int y = rbegin(range); y < rend(range); ++y ) {
+          const float * __restrict srcp = (const float *)(src_base + y * src_stride);
+          float * __restrict dstp = (float *)(dst_base + y * dst_stride);
+          for ( int x = 0; x < cols; ++x ) {
+            const float re = srcp[2 * x];
+            const float im = srcp[2 * x + 1];
+            const float inv_denom = 1.0f / (re * re + im * im + eps);
+            dstp[2 * x] = re * inv_denom;
+            dstp[2 * x + 1] = -im * inv_denom;
+          }
+        }
+      });
+    }
+    else {
+      parallel_for(0, rows, [=](const auto & range) {
+        for ( int y = rbegin(range); y < rend(range); ++y ) {
+          const float * __restrict srcp = (const float *)(src_base + y * src_stride);
+          float * __restrict dstp = (float *)(dst_base + y * dst_stride);
+          for ( int x = 0; x < cols; ++x ) {
+            const float re = srcp[2 * x];
+            const float im = srcp[2 * x + 1];
+            const float h2 = re * re + im * im;
+            const float scale = std::sqrt(num / (h2 * (h2 + eps)));
+            dstp[2 * x] = re * scale;
+            dstp[2 * x + 1] = -im * scale;
+          }
+        }
+      });
+    }
+  }
+  else {
+    CF_ERROR("Invalid number of src channels: %d. Must be 1 or 2", _src.channels());
+    return false;
+  }
+
+  return true;
+}
+

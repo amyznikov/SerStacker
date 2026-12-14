@@ -645,6 +645,7 @@ bool c_image_stacking_pipeline::create_reference_frame(cv::Mat & reference_frame
   set_status_msg("SELECT REFERENCE FRAME ...");
   COLORID current_colorid = COLORID_UNKNOWN;
 
+  ////////////////////////////////////////////////////////////////////////////////////////////
   if ( _input_sequence->is_live() ) {
 
     // Select first available frame as master
@@ -666,6 +667,7 @@ bool c_image_stacking_pipeline::create_reference_frame(cv::Mat & reference_frame
 
     return true;
   }
+  ////////////////////////////////////////////////////////////////////////////////////////////
 
   const c_image_stacking_master_options & master_options = _master_options;
   const std::string & master_filename = master_options.master_selection.master_fiename;
@@ -700,11 +702,9 @@ bool c_image_stacking_pipeline::create_reference_frame(cv::Mat & reference_frame
     return false;
   }
 
-  const bool is_external_master_file =
-      master_sequence != _input_sequence;
-
   _generating_master_frame = true;
 
+  const bool is_external_master_file = master_sequence != _input_sequence;
   int max_frames_to_stack = 0;
 
   set_pipeline_stage(stacking_stage_generate_reference_frame);
@@ -719,39 +719,11 @@ bool c_image_stacking_pipeline::create_reference_frame(cv::Mat & reference_frame
   CF_DEBUG("master_frame_global_index=%d max_frames_to_stack=%d is_external_master_file=%d",
       max_frames_to_stack, master_frame_global_index, is_external_master_file);
 
-  if( !create_reference_frame(master_sequence, is_external_master_file, master_frame_global_index,
-      max_frames_to_stack, reference_frame, reference_mask,
-      reference_timestamp) ) {
-    CF_FATAL("ERROR: create_reference_frame() fails");
-    return false;
-  }
+  ////////////////////////////////////////////////////////////////////////////////////////////
+  const int master_frame_pos = master_frame_global_index;
 
-  _generating_master_frame = false;
-
-  CF_DEBUG("Reference frame: %dx%d depth=%d channels=%d mask: %dx%d depth=%d channels=%d",
-      reference_frame.cols, reference_frame.rows,
-      reference_frame.depth(),
-      reference_frame.channels(),
-      reference_mask.cols, reference_mask.rows,
-      reference_mask.depth(),
-      reference_mask.channels());
-
-  return true;
-}
-
-bool c_image_stacking_pipeline::create_reference_frame(const c_input_sequence::sptr & input_sequence, bool is_external_master_file,
-    int master_frame_pos, int max_frames_to_stack,
-    cv::Mat & reference_frame,
-    cv::Mat & reference_mask,
-    double * output_reference_timestamp)
-{
-  INSTRUMENT_REGION("");
-
-  const c_image_stacking_master_options & master_options = _master_options;
-  COLORID current_colorid = COLORID_UNKNOWN;
-
-  if( !input_sequence->seek(master_frame_pos) ) {
-    CF_ERROR("ERROR: input_sequence->seek(master_frame_pos=%d) fails", master_frame_pos);
+  if( !master_sequence->seek(master_frame_pos) ) {
+    CF_ERROR("ERROR: master_sequence->seek(master_frame_pos=%d) fails", master_frame_pos);
     return false;
   }
 
@@ -762,14 +734,14 @@ bool c_image_stacking_pipeline::create_reference_frame(const c_input_sequence::s
   const bool need_raw_bayer_image = _master_options.accumulation.enabled &&
       _master_options.accumulation.drizzle.drizzleMethod == DRIZZLE_CFA;
 
-  if( !read_input_frame(input_sequence, _input_options, reference_frame, reference_mask, current_colorid, is_external_master_file, need_raw_bayer_image) ) {
+  if( !read_input_frame(master_sequence, _input_options, reference_frame, reference_mask, current_colorid, is_external_master_file, need_raw_bayer_image) ) {
     CF_FATAL("read_input_frame(reference_frame) fails for master_frame_pos=%d",
         master_frame_pos);
     return false;
   }
 
-  _input_bpp = input_sequence->bpp();
-  * output_reference_timestamp = input_sequence->last_ts();
+  _input_bpp = master_sequence->bpp();
+  *reference_timestamp = master_sequence->last_ts();
 
   if( canceled() ) {
     return false;
@@ -780,7 +752,6 @@ bool c_image_stacking_pipeline::create_reference_frame(const c_input_sequence::s
         master_frame_pos);
     return false;
   }
-
 
   if( !select_image_roi(_roi_selection_options, reference_frame, reference_mask, reference_frame, reference_mask) ) {
     CF_FATAL("select_image_roi(reference_frame) fails");
@@ -815,7 +786,7 @@ bool c_image_stacking_pipeline::create_reference_frame(const c_input_sequence::s
     }
   }
 
-  if( max_frames_to_stack < 2 || input_sequence->size() < 2 ) {
+  if( max_frames_to_stack < 2 || master_sequence->size() < 2 ) {
     // Use single frame as reference
   }
   else {
@@ -846,33 +817,33 @@ bool c_image_stacking_pipeline::create_reference_frame(const c_input_sequence::s
     const int start_frame_index = std::max(0, _input_options.start_frame_index);
     int startpos, endpos;
 
-    if( start_frame_index + max_frames_to_stack >= input_sequence->size() ) {
+    if( start_frame_index + max_frames_to_stack >= master_sequence->size() ) {
       startpos = start_frame_index;
-      endpos = input_sequence->size();
+      endpos = master_sequence->size();
     }
     else {
       startpos = std::max(start_frame_index, master_frame_pos - max_frames_to_stack / 2);
 
-      if( (endpos = startpos + max_frames_to_stack) >= input_sequence->size() ) {
-        startpos = std::max(start_frame_index, input_sequence->size() - max_frames_to_stack);
-        endpos = input_sequence->size();
+      if( (endpos = startpos + max_frames_to_stack) >= master_sequence->size() ) {
+        startpos = std::max(start_frame_index, master_sequence->size() - max_frames_to_stack);
+        endpos = master_sequence->size();
       }
     }
 
-    if( max_frames_to_stack > input_sequence->size() ) {
-      max_frames_to_stack = input_sequence->size();
+    if( max_frames_to_stack > master_sequence->size() ) {
+      max_frames_to_stack = master_sequence->size();
     }
 
     CF_DEBUG("input_options.start_frame_index=%d \n"
         "master_frame_pos=%d \n"
         "max_frames_to_stack=%d \n"
-        "input_sequence->size()=%d\n"
+        "master_sequence->size()=%d\n"
         "startpos=%d\n"
         "endpos=%d\n",
         _input_options.start_frame_index,
         master_frame_pos,
         max_frames_to_stack,
-        input_sequence->size(),
+        master_sequence->size(),
         startpos,
         endpos);
 
@@ -880,12 +851,10 @@ bool c_image_stacking_pipeline::create_reference_frame(const c_input_sequence::s
       c_scope_guard auto_close_video_writers([this]() {
         close_all_writers();
       });
-      CF_DEBUG("C process_input_sequence");
-      if( !process_input_sequence(input_sequence, startpos, endpos) ) {
+      if( !process_input_sequence(master_sequence, startpos, endpos) ) {
         CF_ERROR("process_input_sequence() fails");
         return false;
       }
-      CF_DEBUG("R process_input_sequence");
     }
 
     // Reset master index indicator because master frame was generated from a sequence, not just a single frame
@@ -936,11 +905,226 @@ bool c_image_stacking_pipeline::create_reference_frame(const c_input_sequence::s
           master_options.unsharp_sigma,
           master_options.unsharp_alpha);
     }
-
   }
+
+  ////////////////////////////////////////////////////////////////////////////////////////////
+
+  _generating_master_frame = false;
+
+  CF_DEBUG("Reference frame: %dx%d depth=%d channels=%d mask: %dx%d depth=%d channels=%d",
+      reference_frame.cols, reference_frame.rows,
+      reference_frame.depth(),
+      reference_frame.channels(),
+      reference_mask.cols, reference_mask.rows,
+      reference_mask.depth(),
+      reference_mask.channels());
 
   return true;
 }
+
+
+//bool c_image_stacking_pipeline::create_reference_frame(const c_input_sequence::sptr & input_sequence, bool is_external_master_file,
+//    int master_frame_pos, int max_frames_to_stack,
+//    cv::Mat & reference_frame,
+//    cv::Mat & reference_mask,
+//    double * output_reference_timestamp)
+//{
+//  INSTRUMENT_REGION("");
+//
+//  const c_image_stacking_master_options & master_options = _master_options;
+//  COLORID current_colorid = COLORID_UNKNOWN;
+//
+//  if( !input_sequence->seek(master_frame_pos) ) {
+//    CF_ERROR("ERROR: input_sequence->seek(master_frame_pos=%d) fails", master_frame_pos);
+//    return false;
+//  }
+//
+//  if( canceled() ) {
+//    return false;
+//  }
+//
+//  const bool need_raw_bayer_image = _master_options.accumulation.enabled &&
+//      _master_options.accumulation.drizzle.drizzleMethod == DRIZZLE_CFA;
+//
+//  if( !read_input_frame(input_sequence, _input_options, reference_frame, reference_mask, current_colorid, is_external_master_file, need_raw_bayer_image) ) {
+//    CF_FATAL("read_input_frame(reference_frame) fails for master_frame_pos=%d",
+//        master_frame_pos);
+//    return false;
+//  }
+//
+//  _input_bpp = input_sequence->bpp();
+//  * output_reference_timestamp = input_sequence->last_ts();
+//
+//  if( canceled() ) {
+//    return false;
+//  }
+//
+//  if( reference_frame.empty() ) {
+//    CF_ERROR("read_input_frame(reference_frame) returns empty frame for master_frame_pos=%d",
+//        master_frame_pos);
+//    return false;
+//  }
+//
+//
+//  if( !select_image_roi(_roi_selection_options, reference_frame, reference_mask, reference_frame, reference_mask) ) {
+//    CF_FATAL("select_image_roi(reference_frame) fails");
+//    return false;
+//  }
+//
+//  if( canceled() ) {
+//    return false;
+//  }
+//
+//  if( master_options.apply_input_image_processor && _input_options.input_image_processor ) {
+//    if( !_input_options.input_image_processor->process(reference_frame, reference_mask) ) {
+//      CF_ERROR("input_image_processor->process(reference_frame) fails");
+//      return false;
+//    }
+//  }
+//
+//  if( canceled() ) {
+//    return false;
+//  }
+//
+//  if( reference_frame.channels() > 1 && _input_options.gray_channel != color_channel_dont_change ) {
+//
+//    if( !extract_channel(reference_frame, reference_frame, cv::noArray(), cv::noArray(), _input_options.gray_channel) ) {
+//      CF_ERROR("extract_channel(master_channel=%d) fails", _input_options.gray_channel);
+//      return false;
+//    }
+//
+//    if( canceled() ) {
+//      set_status_msg("canceled");
+//      return false;
+//    }
+//  }
+//
+//  if( max_frames_to_stack < 2 || input_sequence->size() < 2 ) {
+//    // Use single frame as reference
+//  }
+//  else {
+//    // Generate from sequence
+//
+//    if( !(_frame_registration = create_frame_registration(master_options.registration)) ) {
+//      CF_FATAL("create_frame_registration(master_registration_options) fails");
+//      return false;
+//    }
+//
+//    if( !_frame_registration->setup_reference_frame(reference_frame, reference_mask) ) {
+//      CF_FATAL("frame_registration_->setup_referece_frame() fails");
+//      return false;
+//    }
+//
+//    if( true ) {
+//      lock_guard lock(mutex());
+//      if( !(setup_frame_accumulation(_master_options.accumulation)) ) {
+//        CF_ERROR("create_frame_accumulation(master_accumulation_options_) fails");
+//        return false;
+//      }
+//    }
+//
+//    if( canceled() ) {
+//      return false;
+//    }
+//
+//    const int start_frame_index = std::max(0, _input_options.start_frame_index);
+//    int startpos, endpos;
+//
+//    if( start_frame_index + max_frames_to_stack >= input_sequence->size() ) {
+//      startpos = start_frame_index;
+//      endpos = input_sequence->size();
+//    }
+//    else {
+//      startpos = std::max(start_frame_index, master_frame_pos - max_frames_to_stack / 2);
+//
+//      if( (endpos = startpos + max_frames_to_stack) >= input_sequence->size() ) {
+//        startpos = std::max(start_frame_index, input_sequence->size() - max_frames_to_stack);
+//        endpos = input_sequence->size();
+//      }
+//    }
+//
+//    if( max_frames_to_stack > input_sequence->size() ) {
+//      max_frames_to_stack = input_sequence->size();
+//    }
+//
+//    CF_DEBUG("input_options.start_frame_index=%d \n"
+//        "master_frame_pos=%d \n"
+//        "max_frames_to_stack=%d \n"
+//        "input_sequence->size()=%d\n"
+//        "startpos=%d\n"
+//        "endpos=%d\n",
+//        _input_options.start_frame_index,
+//        master_frame_pos,
+//        max_frames_to_stack,
+//        input_sequence->size(),
+//        startpos,
+//        endpos);
+//
+//    if ( true ) {
+//      c_scope_guard auto_close_video_writers([this]() {
+//        close_all_writers();
+//      });
+//      CF_DEBUG("C process_input_sequence");
+//      if( !process_input_sequence(input_sequence, startpos, endpos) ) {
+//        CF_ERROR("process_input_sequence() fails");
+//        return false;
+//      }
+//      CF_DEBUG("R process_input_sequence");
+//    }
+//
+//    // Reset master index indicator because master frame was generated from a sequence, not just a single frame
+//
+//    if( canceled() ) {
+//      return false;
+//    }
+//
+//    // Read accumulators back
+//    if( true ) {
+//      // lock_guard lock(mutex());
+//
+//      if( _drizzle.accumulated_frames() < 1 ) {
+//        CF_ERROR("ERROR: No frames accumulated for reference frame");
+//        return false;
+//      }
+//
+//      if( !_drizzle.compute(reference_frame, reference_mask) ) {
+//        CF_ERROR("ERROR: frame_accumulation_->compute() fails");
+//        return false;
+//      }
+//
+//      average_pyramid_inpaint(reference_frame, reference_mask,
+//          reference_frame, reference_mask, 20);
+//    }
+//
+//    if( canceled() ) {
+//      return false;
+//    }
+//  }
+//
+//  if( master_options.generate_master_frame && master_options.save_master_frame ) {
+//    write_image(ssprintf("%s/%s-master.tiff", _output_path.c_str(), csequence_name()),
+//        _output_options,
+//        reference_frame,
+//        reference_mask);
+//  }
+//
+//  if( true ) {
+//    lock_guard lock(mutex());
+//
+//    _frame_registration.reset();
+//    _drizzle.release();
+//
+//    if( master_options.unsharp_sigma > 0 && master_options.unsharp_alpha > 0 ) {
+//
+//      unsharp_mask(reference_frame, reference_frame,
+//          master_options.unsharp_sigma,
+//          master_options.unsharp_alpha);
+//    }
+//
+//  }
+//
+//  return true;
+//}
 
 
 bool c_image_stacking_pipeline::accumulate_frame(cv::InputArray current_frame, cv::InputArray current_weights,

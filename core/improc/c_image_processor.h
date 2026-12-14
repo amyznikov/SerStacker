@@ -89,6 +89,10 @@ public:
 
   virtual void parameter_changed();
 
+  virtual void release_cached_resources()
+  {
+  }
+
   const std::string & class_name() const
   {
     return _class_factory->class_name;
@@ -326,8 +330,12 @@ protected:
   {
     return true;
   }
+
   virtual void state_changed()
   {
+    if ( !_enabled ) {
+      release_cached_resources();
+    }
   }
 
 protected:
@@ -410,6 +418,7 @@ public:
   const_iterator find(const c_image_processor_routine::ptr & p) const;
 
   bool process(cv::InputOutputArray image, cv::InputOutputArray mask = cv::noArray()) const;
+  void release_cached_resources();
 
   void set_name(const std::string & v)
   {

@@ -446,9 +446,6 @@ static bool _splatting_core(cv::InputArray _src_image, cv::InputArray weights,
 
   parallel_for(accValidRect.y, accValidRect.y + accValidRect.height, [=](const auto & range) {
 
-//    RadialKernelLUT lut;
-//    lut.init(1.15f);
-
     const float offset_x = 0.5f * src_step - 0.5f;
     const float offset_y = 0.5f * src_step - 0.5f;
     const int cn = src_channels;
@@ -523,8 +520,8 @@ static bool _splatting_core(cv::InputArray _src_image, cv::InputArray weights,
               accp, cntrp);
         }
 
-        // Pass 1 (Central zone): Vectorized B-spline + Jacobian evaluation into L1 buffers
 #if 0
+        // Pass 1 (Central zone): Vectorized B-spline + Jacobian evaluation into L1 buffers
         for ( int i = 0; i < center_len; ++i ) {
           const int lx = xbeg + i;
           const int tx0 = xtab_x0[lx];

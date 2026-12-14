@@ -18,20 +18,6 @@ public:
   DECLATE_IMAGE_PROCESSOR_CLASS_FACTORY(c_fft_filter_routine,
       "fft_filter", "");
 
-//  enum FILTER {
-//    FILTER_GAUSSIAN,
-//    FILTER_EXPONENTIAL,
-//    FILTER_LAPLACIAN,
-//    FILTER_RAMP,
-//    FILTER_BUTTERWORTH,
-//    FILTER_BUTTERWORTH_BAND,
-//    FILTER_GAUSSIAN_SHARP,
-//    FILTER_LAPLACIAN_SHARP,
-//    FILTER_MOFFAT,
-//    FILTER_DUAL_MOFFAT,
-//    FILTER_DRIZZLE,
-//  };
-
   enum DISPLAY {
     DISPLAY_SRC_IMAGE,
     DISPLAY_SRC_SPECTRUM_MODULE,
@@ -47,25 +33,20 @@ public:
   static void getcontrols(c_control_list & ctls, const ctlbind_context & ctx);
 
 protected:
-  void parameter_changed() final
+  void release_cached_resources() final
   {
     _FILTER.release();
   }
-  void state_changed() final
+
+  void parameter_changed() final
   {
-    if ( !_enabled ) {
-      _FILTER.release();
-    }
+    release_cached_resources();
   }
 
 protected:
-  //FILTER _filterType = FILTER_GAUSSIAN;
   DISPLAY _display = DISPLAY_FILTERED_IMAGE;
-  double _Gain = 1;
   bool _swapQuadrants = true;
   bool _lumaOnly = false;
-  bool _Inverse = true;
-
 
   bool enable_gaussian = false;
   bool enable_exponential = false;

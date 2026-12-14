@@ -591,6 +591,40 @@ c_image_processor::const_iterator c_image_processor::find(const c_image_processo
   return std::find(begin(), end(), p);
 }
 
+void c_image_processor::release_cached_resources()
+{
+  c_image_processor::edit_lock lock(this);
+
+  for ( const c_image_processor_routine::ptr & routine : *this ) {
+    if ( routine && routine->enabled() ) {
+      try {
+        routine->release_cached_resources();
+      }
+      catch( const cv::Exception &e ) {
+        CF_ERROR("OpenCV Exception in routine->release_cached_resources()\n"
+            "'%s' : %s\n"
+            "%s() : %d\n"
+            "file : %s\n",
+            routine->class_name().c_str(),
+            e.err.c_str(), ///< error description
+            e.func.c_str(),///< function name. Available only when the compiler supports getting it
+            e.line,///< line number in the source file where the error has occurred
+            e.file.c_str()///< source file name where the error has occurred
+            );
+      }
+      catch( const std::exception &e ) {
+        CF_ERROR("std::exception in '%s': %s\n",
+            routine->class_name().c_str(),
+            e.what());
+      }
+      catch( ... ) {
+        CF_ERROR("unknown exception in '%s'",
+            routine->class_name().c_str());
+      }
+    }
+  }
+}
+
 bool c_image_processor::process(cv::InputOutputArray image, cv::InputOutputArray mask) const
 {
   c_image_processor::edit_lock lock(this);

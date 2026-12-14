@@ -193,10 +193,10 @@ protected:
 
   bool create_reference_frame(cv::Mat & reference_frame, cv::Mat & reference_mask, double * reference_timestamp);
 
-  bool create_reference_frame(const c_input_sequence::sptr & input_sequence, bool is_external_file,
-      int master_frame_pos, int max_frames_to_stack,
-      cv::Mat & output_reference_frame, cv::Mat & output_reference_mask,
-      double * output_reference_timestamp);
+//  bool create_reference_frame(const c_input_sequence::sptr & input_sequence, bool is_external_file,
+//      int master_frame_pos, int max_frames_to_stack,
+//      cv::Mat & output_reference_frame, cv::Mat & output_reference_mask,
+//      double * output_reference_timestamp);
 
   bool setup_stack_registration(const c_frame_registration::sptr & frame_registration,
       cv::Mat & reference_frame, cv::Mat & reference_mask);

@@ -67,9 +67,18 @@ QImageProcessorSelector::QImageProcessorSelector(QWidget * parent) :
   _lv->addWidget(chain_ctl = new QImageProcessorChainEditor(this));
 
 
+#if 0
   connect(enable_ctl, &QCheckBox::stateChanged,
       this, &ThisClass::parameterChanged);
-
+#else
+  connect(enable_ctl, &QCheckBox::stateChanged,
+      this, [this]() {
+        if (_current_processor && !enable_ctl->isChecked() ) {
+          _current_processor->release_cached_resources();
+        }
+        Q_EMIT parameterChanged();
+      });
+#endif
 
   connect(selectorMenu_ctl, &QToolButton::clicked,
       [this] () {
@@ -134,17 +143,14 @@ QImageProcessorSelector::QImageProcessorSelector(QWidget * parent) :
           Q_EMIT parameterChanged();
         }
 
-        const c_image_processor::sptr & processor =
-            chain_ctl->currentProcessor();
+        const c_image_processor::sptr & processor = chain_ctl->currentProcessor();
         if ( processor ) {
           processor->save();
         }
 
       });
 
-  const QList<QAction*> chain_ctl_actions =
-      chain_ctl->actions();
-
+  const QList<QAction*> chain_ctl_actions = chain_ctl->actions();
   for( QAction *action : chain_ctl_actions ) {
     toolbar_ctl->addAction(action);
   }

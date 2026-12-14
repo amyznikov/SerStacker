@@ -25,7 +25,7 @@ public:
 
 protected:
   bool initialize() final;
-  void state_changed() final;
+  void release_cached_resources() final;
 
 protected:
   c_fft_autosharp_options opts;

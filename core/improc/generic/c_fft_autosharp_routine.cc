@@ -45,14 +45,10 @@ bool c_fft_autosharp_routine::initialize()
   return true;
 }
 
-void c_fft_autosharp_routine::state_changed()
+void c_fft_autosharp_routine::release_cached_resources()
 {
-  if ( !_enabled ) {
-    // cleanup cached memory
-    autosharp.clearCachedData();
-  }
+  autosharp.clearCachedData();
 }
-
 
 bool c_fft_autosharp_routine::process(cv::InputOutputArray image, cv::InputOutputArray mask)
 {

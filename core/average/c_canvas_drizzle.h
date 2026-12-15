@@ -133,7 +133,6 @@ public:
   };
 
   c_canvas_drizzle() = default;
-
   c_canvas_drizzle(const c_canvas_drizzle_options & opts, COLORID colorid = COLORID_UNKNOWN) :
       _opts(opts), _colorid(colorid)
   {

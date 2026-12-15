@@ -159,9 +159,9 @@ static inline void ctlbind_stack_registration_options(c_ctlist<RootObjectType> &
 
 template<class RootObjectType>
 static void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType,
-    c_frame_accumulation_options> & ctx)
+    c_image_stacking_frame_accumulation_options> & ctx)
 {
-  using S = c_frame_accumulation_options;
+  using S = c_image_stacking_frame_accumulation_options;
 
   ctlbind(ctls, ctx(&S::drizzle));
 
@@ -175,10 +175,10 @@ static void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<Roo
     ctlbind(ctls, ctx(&S::sharpness_measure));
 
     ctlbind_menu_button(ctls, "Options...", ctx);
-      ctlbind_item(ctls, "Copy c_local_variance_map_options to clipboard", ctx, [](c_frame_accumulation_options * opts) {
+      ctlbind_item(ctls, "Copy c_local_variance_map_options to clipboard", ctx, [](c_image_stacking_frame_accumulation_options * opts) {
         return ctlbind_copy_config_to_clipboard("c_local_variance_map_options", opts->sharpness_measure), false;
       });
-      ctlbind_item(ctls, "Paste c_local_variance_map_options from clipboard", ctx, [](c_frame_accumulation_options * opts) {
+      ctlbind_item(ctls, "Paste c_local_variance_map_options from clipboard", ctx, [](c_image_stacking_frame_accumulation_options * opts) {
         return ctlbind_paste_config_from_clipboard("c_local_variance_map_options", &opts->sharpness_measure);
       });
 
@@ -592,7 +592,7 @@ c_frame_registration::sptr c_image_stacking_pipeline::create_frame_registration(
   return frame_registration;
 }
 
-bool c_image_stacking_pipeline::setup_frame_accumulation(const c_frame_accumulation_options & opts)
+bool c_image_stacking_pipeline::setup_frame_accumulation(const c_image_stacking_frame_accumulation_options & opts)
 {
   if ( !_drizzle.setup(opts.drizzle) ) {
     CF_ERROR("_drizzle.setup() fails");
@@ -1497,7 +1497,7 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
       _generating_master_frame ? _master_options.registration :
           _stack_options.registration;
 
-  const c_frame_accumulation_options & accumulation =
+  const c_image_stacking_frame_accumulation_options & accumulation =
       _generating_master_frame ? _master_options.accumulation :
           _stack_options.accumulation;
 
@@ -1951,12 +1951,12 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
   return true;
 }
 
-bool c_image_stacking_pipeline::compute_weights_required(const c_frame_accumulation_options & opts) const
+bool c_image_stacking_pipeline::compute_weights_required(const c_image_stacking_frame_accumulation_options & opts) const
 {
   return opts.sharpness_measure.kradius > 0;
 }
 
-void c_image_stacking_pipeline::compute_weights(const c_frame_accumulation_options & opts,
+void c_image_stacking_pipeline::compute_weights(const c_image_stacking_frame_accumulation_options & opts,
     const cv::Mat & src, const cv::Mat & srcmask,
     cv::Mat & dst) const
 {
@@ -2166,7 +2166,7 @@ bool c_image_stacking_pipeline::serialize(c_config_setting settings, bool save)
 
   if( (section = get_group(settings, save, "master_accumulation")) ) {
 
-    c_frame_accumulation_options & opts = _master_options.accumulation;
+    c_image_stacking_frame_accumulation_options & opts = _master_options.accumulation;
     SERIALIZE_OPTION(section, save, opts, enabled);
     if( auto group = SERIALIZE_GROUP(section, save, "drizzle") ) {
       serialize_canvas_drizzle_options(group, save, opts.drizzle);
@@ -2195,7 +2195,7 @@ bool c_image_stacking_pipeline::serialize(c_config_setting settings, bool save)
 
   if( (section = get_group(settings, save, "stack_accumulation")) ) {
 
-    c_frame_accumulation_options & opts = _stack_options.accumulation;
+    c_image_stacking_frame_accumulation_options & opts = _stack_options.accumulation;
     SERIALIZE_OPTION(section, save, opts, enabled);
     if( auto group = SERIALIZE_GROUP(section, save, "drizzle") ) {
       serialize_canvas_drizzle_options(group, save, opts.drizzle);

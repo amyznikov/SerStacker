@@ -28,17 +28,12 @@
 #endif // ALWAYS_INLINE
 
 template<>
-const c_enum_member* members_of<c_laplacian_pyramid_focus_stacking::fusing_policy>()
+const c_enum_member* members_of<LAPLACIAN_PYRAMID_FOCUS_STACKING_FUSING_POLICY>()
 {
   static const c_enum_member members[] = {
-
-      { c_laplacian_pyramid_focus_stacking::select_max_energy, "select_max_energy",
-          "select max laplacian energy" },
-
-      { c_laplacian_pyramid_focus_stacking::weighted_average, "weighted_average",
-          "average with weighting by laplacian energy" },
-
-      { c_laplacian_pyramid_focus_stacking::select_max_energy },
+      { LAPLACIAN_PYRAMID_FOCUS_STACKING_SELECT_MAX_ENERGY, "select_max_energy", "select max laplacian energy" },
+      { LAPLACIAN_PYRAMID_FOCUS_STACKING_WEIGHTED_AVERAGE, "weighted_average", "average with weighting by laplacian energy" },
+      { LAPLACIAN_PYRAMID_FOCUS_STACKING_SELECT_MAX_ENERGY },
   };
   return members;
 }
@@ -72,7 +67,7 @@ static void update_lap(cv::Mat & lap, cv::Mat & w, const cv::Mat & G, bool avgc)
 }
 
 
-c_laplacian_pyramid_focus_stacking::c_laplacian_pyramid_focus_stacking(const options & opts) :
+c_laplacian_pyramid_focus_stacking::c_laplacian_pyramid_focus_stacking(const c_laplacian_pyramid_focus_stacking_options & opts) :
     _opts(opts)
 {
 }
@@ -83,6 +78,17 @@ void c_laplacian_pyramid_focus_stacking::clear()
   _cntrp.clear();
   G.release();
   _accumulated_frames = 0;
+}
+
+bool c_laplacian_pyramid_focus_stacking::add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap, const cv::Point & tl)
+{
+  if ( !scaled_remap(src, weights, rmap, _opts.drizzleScale, cv::INTER_LINEAR, cv::Rect(),
+      _remapped_src, _remapped_mask, _rmap) ) {
+    CF_ERROR("scaled_remap() fails");
+    return false;
+  }
+
+  return add(_remapped_src, _remapped_mask);
 }
 
 bool c_laplacian_pyramid_focus_stacking::add(cv::InputArray src, cv::InputArray mask)
@@ -137,7 +143,7 @@ bool c_laplacian_pyramid_focus_stacking::add(cv::InputArray src, cv::InputArray 
 
     build_laplacian_pyramid(image, mask, _accp, 8, cv::BORDER_DEFAULT, nullptr);
 
-    if( _opts.fusing_policy == weighted_average ) {
+    if( _opts.fusingPolicy == LAPLACIAN_PYRAMID_FOCUS_STACKING_WEIGHTED_AVERAGE ) {
       _cntrp.resize(_accp.size() - 1);
       for( int i = 0, n = _accp.size(); i < n - 1; ++i ) {
         update_lap(_accp[i], _cntrp[i], G, _opts.avgchannels);
@@ -178,8 +184,8 @@ bool c_laplacian_pyramid_focus_stacking::add(cv::InputArray src, cv::InputArray 
   // Update rest of levels according to update policy
   for( int i = 0; i < pyrsize - 1; ++i ) {
 
-    switch (_opts.fusing_policy) {
-      case select_max_energy: {
+    switch (_opts.fusingPolicy) {
+      case LAPLACIAN_PYRAMID_FOCUS_STACKING_SELECT_MAX_ENERGY: {
 
         cv::absdiff(_accp[i], 0, w[0]);
         cv::absdiff(laps[i], 0, w[1]);
@@ -195,7 +201,7 @@ bool c_laplacian_pyramid_focus_stacking::add(cv::InputArray src, cv::InputArray 
         break;
       }
 
-      case weighted_average:
+      case LAPLACIAN_PYRAMID_FOCUS_STACKING_WEIGHTED_AVERAGE:
       default: {
         update_lap(laps[i], ww, G, _opts.avgchannels);
         cv::add(laps[i], _accp[i], _accp[i]);
@@ -213,12 +219,12 @@ bool c_laplacian_pyramid_focus_stacking::add(cv::InputArray src, cv::InputArray 
 bool c_laplacian_pyramid_focus_stacking::compute(cv::OutputArray avg, cv::OutputArray mask,
     double dscale, int ddepth) const
 {
-  switch (_opts.fusing_policy) {
-    case select_max_energy:
+  switch (_opts.fusingPolicy) {
+    case LAPLACIAN_PYRAMID_FOCUS_STACKING_SELECT_MAX_ENERGY:
       reconstruct_laplacian_pyramid(avg, _accp);
       break;
 
-    case weighted_average:
+    case LAPLACIAN_PYRAMID_FOCUS_STACKING_WEIGHTED_AVERAGE:
       default:
       if( !_accp.empty() ) {
         std::vector<cv::Mat> lpyr(_accp.size());
@@ -235,3 +241,14 @@ bool c_laplacian_pyramid_focus_stacking::compute(cv::OutputArray avg, cv::Output
 }
 
 
+bool serialize_laplacian_pyramid_focus_stacking_options(c_config_setting section, bool save,
+    c_laplacian_pyramid_focus_stacking_options & opts)
+{
+  SERIALIZE_OPTION(section, save, opts, drizzleScale);
+  SERIALIZE_OPTION(section, save, opts, fusingPolicy);
+  SERIALIZE_OPTION(section, save, opts, ksigma);
+  SERIALIZE_OPTION(section, save, opts, kradius);
+  SERIALIZE_OPTION(section, save, opts, inpaint_mask_holes);
+  SERIALIZE_OPTION(section, save, opts, avgchannels);
+  return true;
+}

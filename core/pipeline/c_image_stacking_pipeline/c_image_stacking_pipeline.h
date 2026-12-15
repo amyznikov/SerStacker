@@ -11,8 +11,8 @@
 #include <core/pipeline/c_image_stacking_pipeline_base/c_image_stacking_pipeline_base.h>
 #include <core/proc/feature2d/c_roi_selection.h>
 #include <core/proc/feature2d/c_quick_streak_checker.h>
-//#include <core/average/c_frame_accumulation.h>
 #include <core/proc/image_registration/c_frame_registration.h>
+#include <core/average/c_frame_accumulation.h>
 #include <core/average/c_canvas_drizzle.h>
 #include <core/proc/histogram-tools.h>
 #include <core/proc/c_anscombe_transform.h>
@@ -31,7 +31,7 @@ struct c_image_stacking_input_options :
 };
 
 
-struct c_frame_accumulation_options
+struct c_image_stacking_frame_accumulation_options
 {
   c_local_variance_map_options sharpness_measure;
   c_canvas_drizzle_options drizzle;
@@ -103,7 +103,7 @@ struct c_image_stacking_master_options
 {
   struct c_master_frame_selection_options master_selection;
   struct c_image_registration_options registration;
-  struct c_frame_accumulation_options accumulation;
+  struct c_image_stacking_frame_accumulation_options accumulation;
 
   //color_channel_type master_channel = color_channel_dont_change;
   int max_frames_to_generate_master_frame = 3000;
@@ -121,7 +121,7 @@ struct c_image_stacking_master_options
 struct c_image_stacking_options
 {
   c_image_registration_options registration;
-  c_frame_accumulation_options accumulation;
+  c_image_stacking_frame_accumulation_options accumulation;
 
   double unsharp_sigma = 0;
   double unsharp_alpha = 0;
@@ -187,7 +187,7 @@ protected:
   c_frame_registration::sptr create_frame_registration(const c_image_registration_options & options) const;
 
   //c_frame_accumulation::ptr create_frame_accumulation(const c_frame_accumulation_options & opts) const;
-  bool setup_frame_accumulation(const c_frame_accumulation_options & opts);
+  bool setup_frame_accumulation(const c_image_stacking_frame_accumulation_options & opts);
   bool accumulate_frame(cv::InputArray current_frame, cv::InputArray current_weights,
       cv::InputArray current_remap, COLORID colorid, const cv::Point & tl = cv::Point());
 
@@ -221,8 +221,8 @@ protected:
 
   std::string generate_output_file_name() const;
 
-  bool compute_weights_required(const c_frame_accumulation_options & opts) const;
-  void compute_weights(const c_frame_accumulation_options & opts, const cv::Mat & src, const cv::Mat & srcmask,  cv::Mat & dst) const;
+  bool compute_weights_required(const c_image_stacking_frame_accumulation_options & opts) const;
+  void compute_weights(const c_image_stacking_frame_accumulation_options & opts, const cv::Mat & src, const cv::Mat & srcmask,  cv::Mat & dst) const;
   static void compute_relative_weights(const cv::Mat & wc, const cv::Mat & mc, const cv::Mat & wref, cv::Mat & wrel);
 
 protected:

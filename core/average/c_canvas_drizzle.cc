@@ -881,7 +881,6 @@ bool serialize_canvas_drizzle_options(c_config_setting section, bool save, c_can
     SERIALIZE_OPTION(group, save, opts.mosaicMode, canvasSize);
   }
 
-
   return true;
 }
 

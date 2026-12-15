@@ -21,7 +21,6 @@
 #include <core/proc/reduce_channels.h>
 #include <core/proc/fft.h>
 #include <core/proc/focus.h>
-//#include <core/proc/area_remap.h>
 #include <core/proc/upscale_remap.h>
 #include <core/io/save_image.h>
 #include <core/io/load_image.h>
@@ -50,6 +49,315 @@ const c_enum_member* members_of<c_image_stacking_pipeline::STACKING_STAGE>()
   return members;
 }
 
+template<class RootObjectType>
+static void ctlbind_image_registration_options(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType, c_image_registration_options> & ctx)
+{
+  using S  = c_image_registration_options;
+
+  ctlbind(ctls, "Motion Type:", ctx(&S::motion_type), "");
+  // ctlbind(ctls, "Interpolation:", ctx(&S::interpolation), "");
+  // ctlbind(ctls, "Border Mode:", ctx(&S::border_mode), "");
+  // ctlbind(ctls, "Border Value:", ctx(&S::border_value), "");
+
+  //ctlbind(ctls, "ECC Registration Channel:", ctx(&S::ecc_registration_channel), "");
+  //ctlbind(ctls, "Compute and Compensate Turbulent Flow:", ctx(&S::accumulate_and_compensate_turbulent_flow), "");
+  //ctlbind(ctls, "Max Input frames:", ctx(&S::max_frames_to_generate_master_frame), "Max input frames used to generate master frame");
+
+  //  ctlbind_expandable_group(ctls, "Camera Matrix", ""); //  (_this->_master_options.registration.motion_type == IMAGE_MOTION_EPIPOLAR_DEROTATION));
+  //    //  PIPELINE_CTL_CAMERA_INTRINSICS(ctrls, _master_options.registration.feature_registration.estimate_options.epipolar_derotation.camera_intrinsics);
+  //  ctlbind_end_group(ctls);
+
+  ctlbind(ctls, "Enable Phase Correlate", ctx(&S::enable_phase_correlate), "");
+  ctlbind(ctls, "Enable Feature Registration", ctx(&S::enable_feature_registration), "");
+  ctlbind(ctls, "Enable ECC Registration", ctx(&S::enable_ecc_registration), "");
+  ctlbind(ctls, "Enable ECCFlow Registration", ctx(&S::enable_eccflow_registration), "");
+
+  ctlbind_expandable_group(ctls, "Phase Correlate", "");
+    ctlbind(ctls, "min_rotation_score [0..1]",  ctx(&S::phase_correlate_min_rotation_score),
+        "Minimal acceptable rotation correlation score to accept frame");
+    ctlbind(ctls, "min_translation_score [0..1]",  ctx(&S::phase_correlate_min_translation_score),
+        "Minimal acceptable translation correlation score to accept frame");
+    ctlbind_group(ctls, ctx(&S::enable_phase_correlate));
+    ctlbind(ctls, ctx(&S::phase_correlate));
+    ctlbind_end_group(ctls);
+  ctlbind_end_group(ctls);
+
+  ctlbind_expandable_group(ctls, "Feature Registration Options", "");
+    ctlbind_group(ctls, ctx(&S::enable_feature_registration));
+    //ctlbind(ctls, "", ctx(&S::feature_registration), "");
+    //ctlbind_expandable_group(ctls, "Registration Options...");
+    ctlbind_sparse_feature_registration_options(ctls,ctx(&S::feature_registration));
+    //ctlbind_end_group(ctls);
+    ctlbind_end_group(ctls);
+  ctlbind_end_group(ctls);
+
+  ctlbind_expandable_group(ctls, "ECC Registration Options", "");
+    ctlbind_group(ctls, ctx(&S::enable_ecc_registration));
+    ctlbind(ctls, ctx(&S::ecc));
+    ctlbind_end_group(ctls);
+  ctlbind_end_group(ctls);
+
+  ctlbind_expandable_group(ctls, "ECC Flow Registration Options", "");
+    ctlbind_group(ctls, ctx(&S::enable_eccflow_registration));
+    ctlbind(ctls, ctx(&S::eccflow));
+    ctlbind_end_group(ctls);
+  ctlbind_end_group(ctls);
+}
+
+
+template<class RootObjectType>
+static void ctlbind_master_frame_generation_options(c_ctlist<RootObjectType> & ctls,
+    const c_ctlbind_context<RootObjectType, c_image_stacking_master_options> & ctx)
+{
+  using S = c_image_stacking_master_options;
+
+  ctlbind(ctls, "Generate Master Frame:", ctx(&S::generate_master_frame), "");
+  ctlbind(ctls, ctx(&S::master_selection));
+  ctlbind(ctls, "apply_input_image_processor", ctx(&S::apply_input_image_processor), "");
+  //ctlbind(ctls, "master_channel", ctx(&S::master_channel), "");
+  ctlbind(ctls, "unsharp_sigma", ctx(&S::unsharp_sigma), "Set positive value to apply unsharp mask to master frame");
+  ctlbind(ctls, "unsharp_alpha", ctx(&S::unsharp_alpha), "Set positive value to apply unsharp mask to master frame");
+
+  ctlbind_expandable_group(ctls, "Master Frame Generation", ctx(&S::generate_master_frame), ""); //  _this->_master_options.generate_master_frame);
+    ctlbind(ctls, "Save Generated Master Frame:", ctx(&S::save_master_frame), ""); //  _this->_master_options.generate_master_frame);
+    ctlbind(ctls, "Stop after master generation:", ctx(&S::stop_after_master_frame_generation), "Finish pipeline after master frame generation" ); //   _this->_master_options.generate_master_frame);
+    ctlbind(ctls, "Max Input frames:", ctx(&S::max_frames_to_generate_master_frame), "Max input frames used to generate master frame");
+
+    //ctlbind(ctls, ctx(&S::registration));
+    ctlbind_image_registration_options(ctls, ctx(&S::registration));
+
+    ctlbind_menu_button(ctls, "Options...", ctx);
+      ctlbind_item(ctls, "Copy registration options to clipboard", ctx, [](c_image_stacking_master_options * opts) {
+        return ctlbind_copy_config_to_clipboard("c_image_registration_options", opts->registration), false;
+      });
+      ctlbind_item(ctls, "Paste registration options from clipboard", ctx, [](c_image_stacking_master_options * opts) {
+        return ctlbind_paste_config_from_clipboard("c_image_registration_options", &opts->registration);
+      });
+
+  ctlbind_end_group(ctls);
+}
+
+template<class RootObjectType>
+static inline void ctlbind_stack_registration_options(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType, c_image_stacking_options> & ctx)
+{
+  using S = c_image_stacking_options;
+
+  ctlbind(ctls, "Enable stack registration", ctx(&S::enable_registration), "");
+  ctlbind_group(ctls, ctx(&S::enable_registration));
+    // ctlbind(ctls, ctx(&S::registration));
+    ctlbind_image_registration_options(ctls, ctx(&S::registration));
+
+    ctlbind_menu_button(ctls, "Options...", ctx);
+      ctlbind_item(ctls, "Copy registration options to clipboard", ctx, [](c_image_stacking_options * opts) {
+        return ctlbind_copy_config_to_clipboard("c_image_registration_options", opts->registration), false;
+      });
+      ctlbind_item(ctls, "Paste registration options from clipboard", ctx, [](c_image_stacking_options * opts) {
+        return ctlbind_paste_config_from_clipboard("c_image_registration_options", &opts->registration);
+      });
+  ctlbind_end_group(ctls);
+}
+
+template<class RootObjectType>
+static void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType,
+    c_frame_accumulation_options> & ctx)
+{
+  using S = c_frame_accumulation_options;
+
+  ctlbind(ctls, ctx(&S::drizzle));
+
+  //  ctlbind_expandable_group(ctls, "Drizzle Options...", "");
+  //  ctlbind(ctls, "Acc. Method:", ctx(&S::drizzle.method));
+  //    ctlbind(ctls, "Drizzle scale:", ctx(&S::drizzle_scale));
+  //    ctlbind(ctls, "Drop scale:", ctx(&S::drizzle_drop_scale));
+  //  ctlbind_end_group(ctls);
+
+  ctlbind_expandable_group(ctls, "Sharpness measure", "");
+    ctlbind(ctls, ctx(&S::sharpness_measure));
+
+    ctlbind_menu_button(ctls, "Options...", ctx);
+      ctlbind_item(ctls, "Copy c_local_variance_map_options to clipboard", ctx, [](c_frame_accumulation_options * opts) {
+        return ctlbind_copy_config_to_clipboard("c_local_variance_map_options", opts->sharpness_measure), false;
+      });
+      ctlbind_item(ctls, "Paste c_local_variance_map_options from clipboard", ctx, [](c_frame_accumulation_options * opts) {
+        return ctlbind_paste_config_from_clipboard("c_local_variance_map_options", &opts->sharpness_measure);
+      });
+
+  ctlbind_end_group(ctls);
+
+//  ctlbind_expandable_group(ctls, "focus_stack", "");
+//    ctlbind(ctls, ctx(&S::fs));
+//  ctlbind_end_group(ctls);
+}
+
+template<class RootObjectType>
+static void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType, c_eccflow_output_frame_writer_options> & ctx)
+{
+  using S = c_eccflow_output_frame_writer_options;
+  ctlbind(ctls, as_base<c_output_frame_writer_options>(ctx));
+  ctlbind(ctls, "hsv_max_motion", ctx(&S::hsv_max_motion),  "");
+}
+
+const c_ctlist<c_image_stacking_pipeline> & c_image_stacking_pipeline::getcontrols()
+{
+  static c_ctlist<this_class> ctls;
+  if ( ctls.empty() ) {
+    c_ctlbind_context<this_class> ctx;
+
+    ////////
+    ctlbind_expandable_group(ctls, "1. Input options",
+        [&, cctx = ctx(&this_class::_input_options)]() {
+          ctlbind(ctls, as_base<c_image_stacking_pipeline_base_input_options>(cctx));
+          ctlbind_expandable_group(ctls, "Streak checker...", [&]() {
+            ctlbind(ctls, "Enable Streak checker",  CTL_CONTEXT(cctx,  enable_streak_checker));
+            ctlbind(ctls, CTL_CONTEXT(cctx,  streak_checker));
+          });
+          ctlbind(ctls, "Gray channel:",  CTL_CONTEXT(cctx,  gray_channel));
+        });
+
+    ////////
+    ctlbind_expandable_group(ctls, "2. ROI options", "");
+      ctlbind(ctls, ctx(&this_class::_roi_selection_options));
+    ctlbind_end_group(ctls);
+
+//    ////////
+//    ctlbind_expandable_group(ctls, "3. Upscale options",
+//        [&, cctx = ctx(&this_class::_upscale_options)]() {
+//          ctlbind(ctls, "Upscale:", CTL_CONTEXT(cctx, upscale), "");
+//        });
+
+    ////////
+    ctlbind_expandable_group(ctls, "4. Frame Registration", "");
+      ctlbind_expandable_group(ctls, "4.1 Master Frame",
+          [&, cctx = ctx(&this_class::_master_options)]() {
+            ctlbind_master_frame_generation_options(ctls,  cctx);
+      });
+      ctlbind_expandable_group(ctls, "4.2 Stack Registration",
+          [&, cctx = ctx(&this_class::_stack_options)]() {
+            ctlbind_stack_registration_options(ctls, cctx);
+      });
+      ctlbind_expandable_group(ctls, "Camera Matrix",
+          [&, cctx = ctx(&this_class::_camera_intrinsics)]() {
+            ctlbind(ctls, "",  cctx, "Applied for Epipolar geometry only");
+      });
+    ctlbind_end_group(ctls);
+
+
+    ////////
+    ctlbind_expandable_group(ctls, "5. Frame accumulation", "");
+      ctlbind_expandable_group(ctls, "Master Frame accumulation",
+          ctx(&this_class::_master_options)(&c_image_stacking_master_options::generate_master_frame),
+          [&, cctx = ctx(&this_class::_master_options)]() {
+            ctlbind(ctls, CTL_CONTEXT(cctx, accumulation));
+          });
+      ctlbind_expandable_group(ctls, "Stack Frame accumulation",
+          [&, cctx = ctx(&this_class::_stack_options)]() {
+            ctlbind(ctls, CTL_CONTEXT(cctx, accumulation));
+          });
+    ctlbind_end_group(ctls);
+
+
+    ////////
+    ctlbind_expandable_group(ctls, "6. Image processing",
+        [&, cctx = ctx(&this_class::_image_processing_options)]() {
+          ctlbind(ctls, "feature_image_processor", CTL_CONTEXT(cctx, feature_image_processor), "");
+          ctlbind(ctls, "ecc_image_processor", CTL_CONTEXT(cctx, ecc_image_processor), "");
+          ctlbind(ctls, "aligned_image_processor", CTL_CONTEXT(cctx, aligned_image_processor), "");
+          // ctlbind(ctls, "incremental_frame_processor", CTL_CONTEXT(cctx, incremental_frame_processor), "");
+          ctlbind(ctls, "accumulated_image_processor", CTL_CONTEXT(cctx, accumulated_image_processor), "");
+        });
+
+    ////////
+    ctlbind_expandable_group(ctls, "7. Output options",
+        [&, cctx = ctx(&this_class::_output_options)]() {
+
+          ctlbind(ctls, "display_type", CTL_CONTEXT(cctx, default_display_type), "display_type");
+          ctlbind_browse_for_directory(ctls, "output_directory",CTL_CONTEXT(cctx, output_directory), "output_directory");
+          ctlbind_browse_for_existing_file(ctls, "output_file_name",CTL_CONTEXT(cctx, output_file_name), "output_file_name");
+
+          ctlbind(ctls, "Save substacks", CTL_CONTEXT(cctx, save_substacks), "Enable save substacks every substack_frames");
+          ctlbind(ctls, "Save Preprocessed Frames",CTL_CONTEXT(cctx, save_preprocessed_frames), "");
+          ctlbind(ctls, "Save Feature Frames",CTL_CONTEXT(cctx, save_feature_frames), "save_feature_frames");
+          ctlbind(ctls, "Save ECC Frames",CTL_CONTEXT(cctx, save_ecc_frames), "save_ecc_frames");
+          ctlbind(ctls, "Save Aligned Frames",CTL_CONTEXT(cctx, save_aligned_frames), "");
+          ctlbind(ctls, "Save Aligned Weights",CTL_CONTEXT(cctx, save_aligned_weights), "");
+          ctlbind(ctls, "Save Aligned Remap",CTL_CONTEXT(cctx, save_aligned_remap), "");
+          ctlbind(ctls, "Save ACC",CTL_CONTEXT(cctx, save_acc), "");
+          ctlbind(ctls, "Save ACCM",CTL_CONTEXT(cctx, save_accm), "");
+          ctlbind(ctls, "Save ACCW",CTL_CONTEXT(cctx, save_accw), "");
+          ctlbind(ctls, "Save Incremental Frames",CTL_CONTEXT(cctx, save_incremental_frames), "");
+          ctlbind(ctls, "Save eccflow maps",CTL_CONTEXT(cctx, save_eccflow_frames), "");
+          ctlbind(ctls, "Save sparse matches video",CTL_CONTEXT(cctx, save_sparse_matches_video), "");
+          ctlbind(ctls, "Save sparse matches blend",CTL_CONTEXT(cctx, save_sparse_match_blend_frames), "");
+
+          ctlbind_expandable_group(ctls, "Save SubStacks ..", CTL_CONTEXT(cctx, save_substacks));
+            ctlbind(ctls, "substack_frames", CTL_CONTEXT(cctx, substack_frames),
+                "Save substack every substack_frames accumulated and reset accumulator");
+            ctlbind(ctls, "max_translation", CTL_CONTEXT(cctx, max_substack_translation),
+                "Max translation between frames between subrask flush");
+            ctlbind(ctls, CTL_CONTEXT(cctx, substack_output_options));
+          ctlbind_end_group(ctls);
+
+          ctlbind_expandable_group(ctls, "Save Preprocessed Frames", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_preprocessed_video_options));
+          ctlbind_end_group(ctls);
+
+          ctlbind_expandable_group(ctls, "Save Feature Frames", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_feature_video_options));
+          ctlbind_end_group(ctls);
+
+          ctlbind_expandable_group(ctls, "Save ECC Frames", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_ecc_video_options));
+          ctlbind_end_group(ctls);
+
+          ctlbind_expandable_group(ctls, "Save Aligned Frames", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_aligned_video_options));
+          ctlbind_end_group(ctls);
+
+          ctlbind_expandable_group(ctls, "Save Aligned Weights", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_aligned_weights_options));
+          ctlbind_end_group(ctls);
+
+          ctlbind_expandable_group(ctls, "Save Aligned Remap", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_aligned_remap_options));
+          ctlbind_end_group(ctls);
+
+
+          ctlbind_expandable_group(ctls, "Save ACC", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_acc_options));
+          ctlbind_end_group(ctls);
+
+          ctlbind_expandable_group(ctls, "Save ACCM", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_accm_options));
+          ctlbind_end_group(ctls);
+
+          ctlbind_expandable_group(ctls, "Save ACCW", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_accw_options));
+          ctlbind_end_group(ctls);
+
+          ctlbind_expandable_group(ctls, "Save Incremental Frames", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_incremental_video_options));
+          ctlbind_end_group(ctls);
+
+          ctlbind_expandable_group(ctls, "Save Incremental Weigths", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_incremental_weigths_options));
+          ctlbind_end_group(ctls);
+
+          ctlbind_expandable_group(ctls, "Save eccflow maps", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_eccflow_options));
+          ctlbind_end_group(ctls);
+
+          ctlbind_expandable_group(ctls, "Save sparse matches video", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_sparse_matches_video_options));
+          ctlbind_end_group(ctls);
+
+          ctlbind_expandable_group(ctls, "Save sparse matches blend", "");
+            ctlbind(ctls,CTL_CONTEXT(cctx, output_sparse_match_blend_options));
+          ctlbind_end_group(ctls);
+      });
+  }
+
+  return ctls;
+}
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -380,6 +688,22 @@ bool c_image_stacking_pipeline::initialize_pipeline()
   _output_path = create_output_path(_output_options.output_directory);
 
   CF_DEBUG("Output path='%s'", this->_output_path.c_str());
+
+  if( _master_options.accumulation.enabled && _master_options.registration.enable_eccflow_registration ) {
+    if( _master_options.accumulation.drizzle.canvasMode == CANVAS_MODE_TRACKING ) {
+      CF_ERROR("Not supported combination of master registration and accumulation options:\n"
+          "eccflow is not supported with CANVAS_MODE_TRACKING");
+      return false;
+    }
+  }
+
+  if( _stack_options.accumulation.enabled && _stack_options.registration.enable_eccflow_registration ) {
+    if( _stack_options.accumulation.drizzle.canvasMode == CANVAS_MODE_TRACKING ) {
+      CF_ERROR("Not supported combination of stack registration and accumulation options:\n"
+          "eccflow is not supported with CANVAS_MODE_TRACKING");
+      return false;
+    }
+  }
 
   return true;
 }
@@ -2031,272 +2355,6 @@ bool c_image_stacking_pipeline::serialize(c_config_setting settings, bool save)
   }
 
   return true;
-}
-
-
-template<class RootObjectType>
-static inline void ctlbind_master_frame_generation_options(c_ctlist<RootObjectType> & ctls,
-    const c_ctlbind_context<RootObjectType, c_image_stacking_master_options> & ctx)
-{
-  using S = c_image_stacking_master_options;
-
-  ctlbind(ctls, "Generate Master Frame:", ctx(&S::generate_master_frame), "");
-  ctlbind(ctls, ctx(&S::master_selection));
-  ctlbind(ctls, "apply_input_image_processor", ctx(&S::apply_input_image_processor), "");
-  //ctlbind(ctls, "master_channel", ctx(&S::master_channel), "");
-  ctlbind(ctls, "unsharp_sigma", ctx(&S::unsharp_sigma), "Set positive value to apply unsharp mask to master frame");
-  ctlbind(ctls, "unsharp_alpha", ctx(&S::unsharp_alpha), "Set positive value to apply unsharp mask to master frame");
-
-  ctlbind_expandable_group(ctls, "Master Frame Generation", ctx(&S::generate_master_frame), ""); //  _this->_master_options.generate_master_frame);
-    ctlbind(ctls, "Save Generated Master Frame:", ctx(&S::save_master_frame), ""); //  _this->_master_options.generate_master_frame);
-    ctlbind(ctls, "Stop after master generation:", ctx(&S::stop_after_master_frame_generation), "Finish pipeline after master frame generation" ); //   _this->_master_options.generate_master_frame);
-    ctlbind(ctls, "Max Input frames:", ctx(&S::max_frames_to_generate_master_frame), "Max input frames used to generate master frame");
-
-    ctlbind(ctls, ctx(&S::registration));
-
-    ctlbind_menu_button(ctls, "Options...", ctx);
-      ctlbind_item(ctls, "Copy registration options to clipboard", ctx, [](c_image_stacking_master_options * opts) {
-        return ctlbind_copy_config_to_clipboard("c_image_registration_options", opts->registration), false;
-      });
-      ctlbind_item(ctls, "Paste registration options from clipboard", ctx, [](c_image_stacking_master_options * opts) {
-        return ctlbind_paste_config_from_clipboard("c_image_registration_options", &opts->registration);
-      });
-
-  ctlbind_end_group(ctls);
-}
-
-template<class RootObjectType>
-static inline void ctlbind_stack_registration_options(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType, c_image_stacking_options> & ctx)
-{
-  using S = c_image_stacking_options;
-
-  ctlbind(ctls, "Enable stack registration", ctx(&S::enable_registration), "");
-  ctlbind_group(ctls, ctx(&S::enable_registration));
-    ctlbind(ctls, ctx(&S::registration));
-
-    ctlbind_menu_button(ctls, "Options...", ctx);
-      ctlbind_item(ctls, "Copy registration options to clipboard", ctx, [](c_image_stacking_options * opts) {
-        return ctlbind_copy_config_to_clipboard("c_image_registration_options", opts->registration), false;
-      });
-      ctlbind_item(ctls, "Paste registration options from clipboard", ctx, [](c_image_stacking_options * opts) {
-        return ctlbind_paste_config_from_clipboard("c_image_registration_options", &opts->registration);
-      });
-  ctlbind_end_group(ctls);
-}
-
-//template<class RootObjectType>
-//static void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType, c_laplacian_pyramid_focus_stacking::options> & ctx)
-//{
-//  using S = c_laplacian_pyramid_focus_stacking::options;
-//
-//  ctlbind(ctls, "fusing_policy", ctx(&S::fusing_policy), "");// (_this->_stacking_options.accumulation.accumulation_method == frame_accumulation_focus_stack));
-//  ctlbind(ctls, "inpaint_mask_holes", ctx(&S::inpaint_mask_holes), "");// (_this->_stacking_options.accumulation.accumulation_method == frame_accumulation_focus_stack));
-//  ctlbind(ctls, "kradius", ctx(&S::kradius), "");// (_this->_stacking_options.accumulation.accumulation_method == frame_accumulation_focus_stack));
-//  ctlbind(ctls, "ksigma", ctx(&S::ksigma), "");// (_this->_stacking_options.accumulation.accumulation_method == frame_accumulation_focus_stack));
-//  ctlbind(ctls, "avgchannel", ctx(&S::avgchannel), "");// (_this->_stacking_options.accumulation.accumulation_method == frame_accumulation_focus_stack));
-//}
-
-
-template<class RootObjectType>
-static void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType,
-    c_frame_accumulation_options> & ctx)
-{
-  using S = c_frame_accumulation_options;
-
-  ctlbind(ctls, ctx(&S::drizzle));
-
-  //  ctlbind_expandable_group(ctls, "Drizzle Options...", "");
-  //  ctlbind(ctls, "Acc. Method:", ctx(&S::drizzle.method));
-  //    ctlbind(ctls, "Drizzle scale:", ctx(&S::drizzle_scale));
-  //    ctlbind(ctls, "Drop scale:", ctx(&S::drizzle_drop_scale));
-  //  ctlbind_end_group(ctls);
-
-  ctlbind_expandable_group(ctls, "Sharpness measure", "");
-    ctlbind(ctls, ctx(&S::sharpness_measure));
-
-    ctlbind_menu_button(ctls, "Options...", ctx);
-      ctlbind_item(ctls, "Copy c_local_variance_map_options to clipboard", ctx, [](c_frame_accumulation_options * opts) {
-        return ctlbind_copy_config_to_clipboard("c_local_variance_map_options", opts->sharpness_measure), false;
-      });
-      ctlbind_item(ctls, "Paste c_local_variance_map_options from clipboard", ctx, [](c_frame_accumulation_options * opts) {
-        return ctlbind_paste_config_from_clipboard("c_local_variance_map_options", &opts->sharpness_measure);
-      });
-
-  ctlbind_end_group(ctls);
-
-//  ctlbind_expandable_group(ctls, "focus_stack", "");
-//    ctlbind(ctls, ctx(&S::fs));
-//  ctlbind_end_group(ctls);
-}
-
-template<class RootObjectType>
-static void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType, c_eccflow_output_frame_writer_options> & ctx)
-{
-  using S = c_eccflow_output_frame_writer_options;
-  ctlbind(ctls, as_base<c_output_frame_writer_options>(ctx));
-  ctlbind(ctls, "hsv_max_motion", ctx(&S::hsv_max_motion),  "");
-}
-
-const c_ctlist<c_image_stacking_pipeline> & c_image_stacking_pipeline::getcontrols()
-{
-  static c_ctlist<this_class> ctls;
-  if ( ctls.empty() ) {
-    c_ctlbind_context<this_class> ctx;
-
-    ////////
-    ctlbind_expandable_group(ctls, "1. Input options",
-        [&, cctx = ctx(&this_class::_input_options)]() {
-          ctlbind(ctls, as_base<c_image_stacking_pipeline_base_input_options>(cctx));
-          ctlbind_expandable_group(ctls, "Streak checker...", [&]() {
-            ctlbind(ctls, "Enable Streak checker",  CTL_CONTEXT(cctx,  enable_streak_checker));
-            ctlbind(ctls, CTL_CONTEXT(cctx,  streak_checker));
-          });
-          ctlbind(ctls, "Gray channel:",  CTL_CONTEXT(cctx,  gray_channel));
-        });
-
-    ////////
-    ctlbind_expandable_group(ctls, "2. ROI options", "");
-      ctlbind(ctls, ctx(&this_class::_roi_selection_options));
-    ctlbind_end_group(ctls);
-
-//    ////////
-//    ctlbind_expandable_group(ctls, "3. Upscale options",
-//        [&, cctx = ctx(&this_class::_upscale_options)]() {
-//          ctlbind(ctls, "Upscale:", CTL_CONTEXT(cctx, upscale), "");
-//        });
-
-    ////////
-    ctlbind_expandable_group(ctls, "4. Frame Registration", "");
-      ctlbind_expandable_group(ctls, "4.1 Master Frame",
-          [&, cctx = ctx(&this_class::_master_options)]() {
-            ctlbind_master_frame_generation_options(ctls,  cctx);
-      });
-      ctlbind_expandable_group(ctls, "4.2 Stack Registration",
-          [&, cctx = ctx(&this_class::_stack_options)]() {
-            ctlbind_stack_registration_options(ctls, cctx);
-      });
-      ctlbind_expandable_group(ctls, "Camera Matrix",
-          [&, cctx = ctx(&this_class::_camera_intrinsics)]() {
-            ctlbind(ctls, "",  cctx, "Applied for Epipolar geometry only");
-      });
-    ctlbind_end_group(ctls);
-
-
-    ////////
-    ctlbind_expandable_group(ctls, "5. Frame accumulation", "");
-      ctlbind_expandable_group(ctls, "Master Frame accumulation",
-          ctx(&this_class::_master_options)(&c_image_stacking_master_options::generate_master_frame),
-          [&, cctx = ctx(&this_class::_master_options)]() {
-            ctlbind(ctls, CTL_CONTEXT(cctx, accumulation));
-          });
-      ctlbind_expandable_group(ctls, "Stack Frame accumulation",
-          [&, cctx = ctx(&this_class::_stack_options)]() {
-            ctlbind(ctls, CTL_CONTEXT(cctx, accumulation));
-          });
-    ctlbind_end_group(ctls);
-
-
-    ////////
-    ctlbind_expandable_group(ctls, "6. Image processing",
-        [&, cctx = ctx(&this_class::_image_processing_options)]() {
-          ctlbind(ctls, "feature_image_processor", CTL_CONTEXT(cctx, feature_image_processor), "");
-          ctlbind(ctls, "ecc_image_processor", CTL_CONTEXT(cctx, ecc_image_processor), "");
-          ctlbind(ctls, "aligned_image_processor", CTL_CONTEXT(cctx, aligned_image_processor), "");
-          // ctlbind(ctls, "incremental_frame_processor", CTL_CONTEXT(cctx, incremental_frame_processor), "");
-          ctlbind(ctls, "accumulated_image_processor", CTL_CONTEXT(cctx, accumulated_image_processor), "");
-        });
-
-    ////////
-    ctlbind_expandable_group(ctls, "7. Output options",
-        [&, cctx = ctx(&this_class::_output_options)]() {
-
-          ctlbind(ctls, "display_type", CTL_CONTEXT(cctx, default_display_type), "display_type");
-          ctlbind_browse_for_directory(ctls, "output_directory",CTL_CONTEXT(cctx, output_directory), "output_directory");
-          ctlbind_browse_for_existing_file(ctls, "output_file_name",CTL_CONTEXT(cctx, output_file_name), "output_file_name");
-
-          ctlbind(ctls, "Save substacks", CTL_CONTEXT(cctx, save_substacks), "Enable save substacks every substack_frames");
-          ctlbind(ctls, "Save Preprocessed Frames",CTL_CONTEXT(cctx, save_preprocessed_frames), "");
-          ctlbind(ctls, "Save Feature Frames",CTL_CONTEXT(cctx, save_feature_frames), "save_feature_frames");
-          ctlbind(ctls, "Save ECC Frames",CTL_CONTEXT(cctx, save_ecc_frames), "save_ecc_frames");
-          ctlbind(ctls, "Save Aligned Frames",CTL_CONTEXT(cctx, save_aligned_frames), "");
-          ctlbind(ctls, "Save Aligned Weights",CTL_CONTEXT(cctx, save_aligned_weights), "");
-          ctlbind(ctls, "Save Aligned Remap",CTL_CONTEXT(cctx, save_aligned_remap), "");
-          ctlbind(ctls, "Save ACC",CTL_CONTEXT(cctx, save_acc), "");
-          ctlbind(ctls, "Save ACCM",CTL_CONTEXT(cctx, save_accm), "");
-          ctlbind(ctls, "Save ACCW",CTL_CONTEXT(cctx, save_accw), "");
-          ctlbind(ctls, "Save Incremental Frames",CTL_CONTEXT(cctx, save_incremental_frames), "");
-          ctlbind(ctls, "Save eccflow maps",CTL_CONTEXT(cctx, save_eccflow_frames), "");
-          ctlbind(ctls, "Save sparse matches video",CTL_CONTEXT(cctx, save_sparse_matches_video), "");
-          ctlbind(ctls, "Save sparse matches blend",CTL_CONTEXT(cctx, save_sparse_match_blend_frames), "");
-
-          ctlbind_expandable_group(ctls, "Save SubStacks ..", CTL_CONTEXT(cctx, save_substacks));
-            ctlbind(ctls, "substack_frames", CTL_CONTEXT(cctx, substack_frames),
-                "Save substack every substack_frames accumulated and reset accumulator");
-            ctlbind(ctls, "max_translation", CTL_CONTEXT(cctx, max_substack_translation),
-                "Max translation between frames between subrask flush");
-            ctlbind(ctls, CTL_CONTEXT(cctx, substack_output_options));
-          ctlbind_end_group(ctls);
-
-          ctlbind_expandable_group(ctls, "Save Preprocessed Frames", "");
-            ctlbind(ctls,CTL_CONTEXT(cctx, output_preprocessed_video_options));
-          ctlbind_end_group(ctls);
-
-          ctlbind_expandable_group(ctls, "Save Feature Frames", "");
-            ctlbind(ctls,CTL_CONTEXT(cctx, output_feature_video_options));
-          ctlbind_end_group(ctls);
-
-          ctlbind_expandable_group(ctls, "Save ECC Frames", "");
-            ctlbind(ctls,CTL_CONTEXT(cctx, output_ecc_video_options));
-          ctlbind_end_group(ctls);
-
-          ctlbind_expandable_group(ctls, "Save Aligned Frames", "");
-            ctlbind(ctls,CTL_CONTEXT(cctx, output_aligned_video_options));
-          ctlbind_end_group(ctls);
-
-          ctlbind_expandable_group(ctls, "Save Aligned Weights", "");
-            ctlbind(ctls,CTL_CONTEXT(cctx, output_aligned_weights_options));
-          ctlbind_end_group(ctls);
-
-          ctlbind_expandable_group(ctls, "Save Aligned Remap", "");
-            ctlbind(ctls,CTL_CONTEXT(cctx, output_aligned_remap_options));
-          ctlbind_end_group(ctls);
-
-
-          ctlbind_expandable_group(ctls, "Save ACC", "");
-            ctlbind(ctls,CTL_CONTEXT(cctx, output_acc_options));
-          ctlbind_end_group(ctls);
-
-          ctlbind_expandable_group(ctls, "Save ACCM", "");
-            ctlbind(ctls,CTL_CONTEXT(cctx, output_accm_options));
-          ctlbind_end_group(ctls);
-
-          ctlbind_expandable_group(ctls, "Save ACCW", "");
-            ctlbind(ctls,CTL_CONTEXT(cctx, output_accw_options));
-          ctlbind_end_group(ctls);
-
-          ctlbind_expandable_group(ctls, "Save Incremental Frames", "");
-            ctlbind(ctls,CTL_CONTEXT(cctx, output_incremental_video_options));
-          ctlbind_end_group(ctls);
-
-          ctlbind_expandable_group(ctls, "Save Incremental Weigths", "");
-            ctlbind(ctls,CTL_CONTEXT(cctx, output_incremental_weigths_options));
-          ctlbind_end_group(ctls);
-
-          ctlbind_expandable_group(ctls, "Save eccflow maps", "");
-            ctlbind(ctls,CTL_CONTEXT(cctx, output_eccflow_options));
-          ctlbind_end_group(ctls);
-
-          ctlbind_expandable_group(ctls, "Save sparse matches video", "");
-            ctlbind(ctls,CTL_CONTEXT(cctx, output_sparse_matches_video_options));
-          ctlbind_end_group(ctls);
-
-          ctlbind_expandable_group(ctls, "Save sparse matches blend", "");
-            ctlbind(ctls,CTL_CONTEXT(cctx, output_sparse_match_blend_options));
-          ctlbind_end_group(ctls);
-      });
-  }
-
-  return ctls;
 }
 
 bool c_image_stacking_pipeline::has_master_frame() const

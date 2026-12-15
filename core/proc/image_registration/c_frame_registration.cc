@@ -632,10 +632,6 @@ bool c_frame_registration::setup_reference_frame(cv::InputArray _reference_image
     if ( _ecc_image_preprocessor ) {
       _ecc_image_preprocessor(reference_ecc_image, reference_ecc_mask);
     }
-    //  if( !create_ecc_image(reference_image, reference_mask, reference_ecc_image, reference_ecc_mask) ) {
-    //    CF_ERROR("create_reference_ecc_image() fails");
-    //    return false;
-    //  }
 
     if( _options.enable_ecc_registration ) {
       _ecch.set_options(_options.ecc.ecch);
@@ -650,12 +646,6 @@ bool c_frame_registration::setup_reference_frame(cv::InputArray _reference_image
         ecc_image = reference_ecc_image;
         ecc_mask = reference_ecc_mask;
       }
-
-//      if( _options.ecc.normalization_scale > 0 && _options.ecc.normalization_eps > 0 ) {
-//        ecc_normalize(ecc_image, ecc_mask, ecc_image,
-//            _options.ecc.normalization_scale,
-//            _options.ecc.normalization_eps);
-//      }
 
       if( !_ecch.set_reference_image(ecc_image, ecc_mask) ) {
         CF_ERROR("_ecch.set_reference_image() fails");
@@ -881,12 +871,19 @@ bool c_frame_registration::register_frame(cv::InputArray _current_image, cv::Inp
 
   /////////////////////////////////////////////////////////////////////////////
 
-  if ( !_is_valid_current_remap && (_options.enable_eccflow_registration || dst.needed() || dstmask.needed()) ) {
+  if ( (_options.enable_eccflow_registration || dst.needed() || dstmask.needed()) ) {
     t0 = get_realtime_ms();
-    if( !_image_transform->create_remap(_reference_frame_size, _current_remap) ) {
-      CF_ERROR("image_transform_->create_remap(size=%dx%d) fails",
-          _reference_frame_size.width, _reference_frame_size.height);
-      return false;
+
+    if ( !_is_valid_current_remap ) {
+//      CF_DEBUG("C _image_transform->create_remap: _reference_frame_size=%dx%d ecc_image: %dx%d",
+//          _reference_frame_size.width, _reference_frame_size.height,
+//          ecc_image.cols, ecc_image.rows);
+      if( !_image_transform->create_remap(_reference_frame_size, _current_remap) ) {
+        CF_ERROR("image_transform_->create_remap(size=%dx%d) fails",
+            _reference_frame_size.width, _reference_frame_size.height);
+        return false;
+      }
+//      CF_DEBUG("R _image_transform->create_remap");
     }
 
     if( _current_remap.size() != _reference_frame_size ) {
@@ -910,10 +907,12 @@ bool c_frame_registration::register_frame(cv::InputArray _current_image, cv::Inp
       eccflow_mask = ecc_mask;
     }
 
+    CF_DEBUG("C _eccflow.compute");
     if( !_eccflow.compute(ecc_image, _current_remap, eccflow_mask) ) {
       CF_ERROR("_.compute() fails");
       return false;
     }
+    CF_DEBUG("R _eccflow.compute");
 
     _current_status.timings.eccflow_align = (t1 = get_realtime_ms()) - t0, t0 = t1;
   }

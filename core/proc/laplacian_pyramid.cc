@@ -52,44 +52,51 @@ void build_laplacian_pyramid(cv::InputArray input_image,
   lp.emplace_back();
 
   if ( gp ) {
-    gp->clear();
-    gp->reserve(12);
+    gp->clear(), gp->reserve(12);
   }
 
-  input_image.getMat().convertTo(lp.back(),
-      CV_32F);
+  input_image.getMat().convertTo(lp.back(), CV_32F);
+
+  cv::Mat filtered_image, upscaled_image;
 
   while (42) {
-
-    const cv::Size nextSize((lp.back().cols + 1) / 2,
-        (lp.back().rows + 1) / 2);
-
+    const cv::Size nextSize((lp.back().cols + 1) / 2, (lp.back().rows + 1) / 2);
     if( (std::min)(nextSize.width, nextSize.height) <= minimum_image_size ) {
       break;
     }
 
-    cv::Mat filtered_image;
-    cv::Mat upscaled_image;
-
-    cv::pyrDown(lp.back(), filtered_image,
-        nextSize,
-        borderType);
-
-    cv::pyrUp(filtered_image, upscaled_image,
-        lp.back().size(),
-        borderType);
-
-    cv::subtract(lp.back(), upscaled_image,
-        lp.back());
-
+    cv::pyrDown(lp.back(), filtered_image, nextSize, borderType);
+    cv::pyrUp(filtered_image, upscaled_image, lp.back().size(), borderType);
+    cv::subtract(lp.back(), upscaled_image, lp.back());
     lp.emplace_back(filtered_image);
-
     if ( gp ) {
       gp->emplace_back(upscaled_image);
     }
-
   }
 }
+
+void build_laplacian_pyramid(cv::InputArray input_image, cv::InputArray input_mask,
+    std::vector<cv::Mat> & lp,
+    int minimum_image_size,
+    cv::BorderTypes borderType,
+    std::vector<cv::Mat> * gp)
+{
+  build_laplacian_pyramid(input_image, lp, minimum_image_size, borderType, gp);
+
+  if ( input_mask.empty() || input_mask.type() != CV_8UC1 || input_mask.size() != input_image.size()) {
+    return ;
+  }
+
+  cv::Mat mask;
+  cv::compare(input_mask, 255, mask, cv::CMP_LT);
+  lp.back().setTo(0, mask);
+
+  for (int lvl = 1, n = lp.size() - 1; ; ++lvl ) {
+    cv::resize(mask, mask, lp[lvl].size(), 0, 0, cv::INTER_NEAREST);
+    lp[lvl].setTo(0, mask);
+  }
+}
+
 
 void reconstruct_laplacian_pyramid(cv::OutputArray output_image,
     const std::vector<cv::Mat> & pyramid,

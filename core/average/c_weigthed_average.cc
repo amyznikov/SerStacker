@@ -4,35 +4,18 @@
  *  Created on: Nov 28, 2026
  *      Author: amyznikov
  */
-#include "c_frame_accumulation.h"
+//#include "c_frame_accumulation.h"
+#include "c_weigthed_average.h"
 #include "weighted_average.h"
 #include <core/proc/pixtype.h>
 #include <core/proc/run-loop.h>
-#include <core/proc/reduce_channels.h>
-#include <core/ssprintf.h>
 #include <core/debug.h>
-
-c_weigthed_average::c_weigthed_average()
-{
-}
-
 
 void c_weigthed_average::clear()
 {
-  _accumulator.release();
-  _weights.release();
+  _acc.release();
+  _cntr.release();
   _accumulated_frames = 0;
-}
-
-bool c_weigthed_average::reinitialize(cv::InputArray src, cv::InputArray accw)
-{
-  clear();
-
-  src.getMat().copyTo(_accumulator);
-  accw.getMat().copyTo(_weights);
-  _accumulated_frames = 1;
-
-  return true;
 }
 
 bool c_weigthed_average::add(cv::InputArray src, cv::InputArray weights)
@@ -41,22 +24,22 @@ bool c_weigthed_average::add(cv::InputArray src, cv::InputArray weights)
 
   if ( _accumulated_frames < 1 ) {
     const int wcn = (!weights.empty() && weights.channels() == src.channels()) ? src.channels() : 1;
-    _accumulator.create(src.size(), CV_MAKETYPE(CV_32F, src.channels()));
-    _weights.create(src.size(), CV_MAKETYPE(CV_32F, wcn));
-    _accumulator.setTo(0);
-    _weights.setTo(0);
+    _acc.create(src.size(), CV_MAKETYPE(CV_32F, src.channels()));
+    _cntr.create(src.size(), CV_MAKETYPE(CV_32F, wcn));
+    _acc.setTo(0);
+    _cntr.setTo(0);
     _accumulated_frames = 0;
   }
 
-  if ( src.size() != _accumulator.size() ) {
+  if ( src.size() != _acc.size() ) {
     CF_ERROR("ERROR in weigthed_frame_average: current frame (%dx%d) and accumulator (%dx%d) sizes not match",
-        src.cols(), src.rows(), _accumulator.cols, _accumulator.rows );
+        src.cols(), src.rows(), _acc.cols, _acc.rows );
     return false;
   }
 
-  if ( src.channels() != _accumulator.channels() ) {
+  if ( src.channels() != _acc.channels() ) {
     CF_ERROR("ERROR in weigthed_frame_average: current frame (%d) and accumulator (%d) channel count not match",
-        src.channels(), _accumulator.channels());
+        src.channels(), _acc.channels());
     return false;
   }
 
@@ -67,7 +50,7 @@ bool c_weigthed_average::add(cv::InputArray src, cv::InputArray weights)
     return false;
   }
 
-  if ( !weighted_average_update(src, weights, _accumulator, _weights) ) {
+  if ( !weighted_average_update(src, weights, _acc, _cntr) ) {
     CF_ERROR("weighted_average_update() fails");
     return false;
   }
@@ -81,12 +64,12 @@ bool c_weigthed_average::compute(cv::OutputArray avg, cv::OutputArray mask, doub
 {
   INSTRUMENT_REGION("");
 
-  cv::Mat acc, accw;
+  cv::Mat acc, cntr;
   int accumulated_frames = 0;
 
   synchronized([&]() {
-    acc = _accumulator;
-    accw = _weights;
+    acc = _acc;
+    cntr = _cntr;
     accumulated_frames = _accumulated_frames;
   });
 
@@ -95,7 +78,7 @@ bool c_weigthed_average::compute(cv::OutputArray avg, cv::OutputArray mask, doub
     return false;
   }
 
-  return weighted_average_compute(acc, accw, avg, mask, dscale, ddepth);
+  return weighted_average_compute(acc, cntr, avg, mask, dscale, ddepth);
 }
 
 

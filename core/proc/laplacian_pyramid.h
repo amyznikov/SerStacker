@@ -24,6 +24,12 @@ void build_laplacian_pyramid(cv::InputArray input_image,
     cv::BorderTypes borderType = cv::BORDER_DEFAULT,
     std::vector<cv::Mat> * gp = nullptr);
 
+void build_laplacian_pyramid(cv::InputArray input_image, cv::InputArray input_mask,
+    std::vector<cv::Mat> & lp,
+    int minimum_image_size,
+    cv::BorderTypes borderType,
+    std::vector<cv::Mat> * gp);
+
 void reconstruct_laplacian_pyramid(cv::OutputArray output_image,
     const std::vector<cv::Mat> & pyramid,
     cv::BorderTypes borderType = cv::BORDER_DEFAULT);

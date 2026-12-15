@@ -56,19 +56,19 @@ const c_enum_member * members_of<DRIZZLE_METHOD>()
   return members;
 }
 
-template<>
-const c_enum_member * members_of<DRIZZLE_SCALE>()
-{
-  static const c_enum_member members[] = {
-      { DRIZZLE_SCALE_10x, "DRIZZLE_x1.0", "" },
-      { DRIZZLE_SCALE_15x, "DRIZZLE_x1.5", "" },
-      { DRIZZLE_SCALE_20x, "DRIZZLE_x2.0", "" },
-      { DRIZZLE_SCALE_30x, "DRIZZLE_x3.0", "" },
-      { DRIZZLE_SCALE_40x, "DRIZZLE_x4.0", "" },
-      { DRIZZLE_SCALE_10x} // default, must be last
-  };
-  return members;
-}
+//template<>
+//const c_enum_member * members_of<ACCUMULATION_SCALE>()
+//{
+//  static const c_enum_member members[] = {
+//      { DRIZZLE_SCALE_10x, "DRIZZLE_x1.0", "" },
+//      { DRIZZLE_SCALE_15x, "DRIZZLE_x1.5", "" },
+//      { DRIZZLE_SCALE_20x, "DRIZZLE_x2.0", "" },
+//      { DRIZZLE_SCALE_30x, "DRIZZLE_x3.0", "" },
+//      { DRIZZLE_SCALE_40x, "DRIZZLE_x4.0", "" },
+//      { DRIZZLE_SCALE_10x} // default, must be last
+//  };
+//  return members;
+//}
 
 static cv::InterpolationFlags interpolationFlags(DRIZZLE_METHOD m)
 {
@@ -129,108 +129,116 @@ void c_canvas_drizzle::generate_cfa_lut()
 
 double c_canvas_drizzle::getAccScale(DRIZZLE_SCALE scale)
 {
-  switch (scale) {
-    case DRIZZLE_SCALE_10x: return 1.0;
-    case DRIZZLE_SCALE_15x: return 1.5;
-    case DRIZZLE_SCALE_20x: return 2.0;
-    case DRIZZLE_SCALE_30x: return 3.0;
-    case DRIZZLE_SCALE_40x: return 4.0;
-    default: CF_ERROR("Bad or not supported scale = %d (%s) requested", scale, toCString(scale)); break;
-  }
-  return 0.0;
+  return get_acc_scale(scale);
+//  switch (scale) {
+//    case DRIZZLE_SCALE_10x: return 1.0;
+//    case DRIZZLE_SCALE_15x: return 1.5;
+//    case DRIZZLE_SCALE_20x: return 2.0;
+//    case DRIZZLE_SCALE_30x: return 3.0;
+//    case DRIZZLE_SCALE_40x: return 4.0;
+//    default: CF_ERROR("Bad or not supported scale = %d (%s) requested", scale, toCString(scale)); break;
+//  }
+//  return 0.0;
 }
 
 int c_canvas_drizzle::getGridStep(DRIZZLE_SCALE scale)
 {
-  switch (scale) {
-    case DRIZZLE_SCALE_15x: return 3;
-    case DRIZZLE_SCALE_20x: return 2;
-    case DRIZZLE_SCALE_30x: return 3;
-    case DRIZZLE_SCALE_40x: return 4;
-  }
-  return 1;
+  return get_grid_step(scale);
+//  switch (scale) {
+//    case DRIZZLE_SCALE_15x: return 3;
+//    case DRIZZLE_SCALE_20x: return 2;
+//    case DRIZZLE_SCALE_30x: return 3;
+//    case DRIZZLE_SCALE_40x: return 4;
+//  }
+//  return 1;
 }
 
 int c_canvas_drizzle::scaleMargin(int v) const
 {
-  switch (_opts.drizzleScale) {
-    case DRIZZLE_SCALE_10x: return v;
-    case DRIZZLE_SCALE_15x: return v * 3 / 2;
-    case DRIZZLE_SCALE_20x: return v * 2;
-    case DRIZZLE_SCALE_30x: return v * 3;
-    case DRIZZLE_SCALE_40x: return v * 4;
-  }
-  return v;
+  return scale_margin(v, _opts.drizzleScale);
+//  switch (_opts.drizzleScale) {
+//    case DRIZZLE_SCALE_10x: return v;
+//    case DRIZZLE_SCALE_15x: return v * 3 / 2;
+//    case DRIZZLE_SCALE_20x: return v * 2;
+//    case DRIZZLE_SCALE_30x: return v * 3;
+//    case DRIZZLE_SCALE_40x: return v * 4;
+//  }
+//  return v;
 }
 
 inline cv::Point c_canvas_drizzle::scalePoint(const cv::Point & p) const
 {
-  switch (_opts.drizzleScale) {
-    case DRIZZLE_SCALE_10x: return p;
-    case DRIZZLE_SCALE_15x: return cv::Point(p.x * 3 / 2, p.y * 3 / 2);
-    case DRIZZLE_SCALE_20x: return cv::Point(p.x * 2, p.y * 2);
-    case DRIZZLE_SCALE_30x: return cv::Point(p.x * 3, p.y * 3);
-    case DRIZZLE_SCALE_40x: return cv::Point(p.x * 4, p.y * 4);
-  }
-  return cv::Point();
+  return scale_point(p, _opts.drizzleScale);
+//  switch (_opts.drizzleScale) {
+//    case DRIZZLE_SCALE_10x: return p;
+//    case DRIZZLE_SCALE_15x: return cv::Point(p.x * 3 / 2, p.y * 3 / 2);
+//    case DRIZZLE_SCALE_20x: return cv::Point(p.x * 2, p.y * 2);
+//    case DRIZZLE_SCALE_30x: return cv::Point(p.x * 3, p.y * 3);
+//    case DRIZZLE_SCALE_40x: return cv::Point(p.x * 4, p.y * 4);
+//  }
+//  return cv::Point();
 }
 
 inline cv::Size c_canvas_drizzle::scaleSize(const cv::Size & size) const
 {
-  switch (_opts.drizzleScale) {
-    case DRIZZLE_SCALE_10x: return size;
-    case DRIZZLE_SCALE_15x: return cv::Size(size.width * 3 / 2, size.height * 3 / 2);
-    case DRIZZLE_SCALE_20x: return cv::Size(size.width * 2, size.height * 2);
-    case DRIZZLE_SCALE_30x: return cv::Size(size.width * 3, size.height * 3);
-    case DRIZZLE_SCALE_40x: return cv::Size(size.width * 4, size.height * 4);
-  }
-  return cv::Size();
+  return scale_size(size, _opts.drizzleScale);
+//  switch (_opts.drizzleScale) {
+//    case DRIZZLE_SCALE_10x: return size;
+//    case DRIZZLE_SCALE_15x: return cv::Size(size.width * 3 / 2, size.height * 3 / 2);
+//    case DRIZZLE_SCALE_20x: return cv::Size(size.width * 2, size.height * 2);
+//    case DRIZZLE_SCALE_30x: return cv::Size(size.width * 3, size.height * 3);
+//    case DRIZZLE_SCALE_40x: return cv::Size(size.width * 4, size.height * 4);
+//  }
+//  return cv::Size();
 }
 
 inline cv::Rect c_canvas_drizzle::scaleRect(const cv::Rect & rc) const
 {
-  switch (_opts.drizzleScale) {
-    case DRIZZLE_SCALE_10x: return rc;
-    case DRIZZLE_SCALE_15x: return cv::Rect(rc.x * 3 / 2, rc.y * 3 / 2, rc.width * 3 / 2, rc.height * 3 / 2);
-    case DRIZZLE_SCALE_20x: return cv::Rect(rc.x * 2, rc.y * 2, rc.width * 2, rc.height * 2);
-    case DRIZZLE_SCALE_30x: return cv::Rect(rc.x * 3, rc.y * 3, rc.width * 3, rc.height * 3);
-    case DRIZZLE_SCALE_40x: return cv::Rect(rc.x * 4, rc.y * 4, rc.width * 4, rc.height * 4);
-  }
-  return cv::Rect();
+  return scale_rect(rc, _opts.drizzleScale);
+//  switch (_opts.drizzleScale) {
+//    case DRIZZLE_SCALE_10x: return rc;
+//    case DRIZZLE_SCALE_15x: return cv::Rect(rc.x * 3 / 2, rc.y * 3 / 2, rc.width * 3 / 2, rc.height * 3 / 2);
+//    case DRIZZLE_SCALE_20x: return cv::Rect(rc.x * 2, rc.y * 2, rc.width * 2, rc.height * 2);
+//    case DRIZZLE_SCALE_30x: return cv::Rect(rc.x * 3, rc.y * 3, rc.width * 3, rc.height * 3);
+//    case DRIZZLE_SCALE_40x: return cv::Rect(rc.x * 4, rc.y * 4, rc.width * 4, rc.height * 4);
+//  }
+//  return cv::Rect();
 }
 
 inline cv::Rect c_canvas_drizzle::unscaleRect(const cv::Rect & rc) const
 {
-  switch (_opts.drizzleScale) {
-    case DRIZZLE_SCALE_10x:
-      return rc;
-    case DRIZZLE_SCALE_15x:
-      return cv::Rect((rc.x * 2 + 1) / 3, (rc.y * 2 + 1) / 3, (rc.width * 2 + 1) / 3, (rc.height * 2 + 1) / 3);
-    case DRIZZLE_SCALE_20x:
-      return cv::Rect((rc.x + 1) / 2, (rc.y + 1) / 2, (rc.width + 1) / 2, (rc.height + 1) / 2);
-    case DRIZZLE_SCALE_30x:
-      return cv::Rect((rc.x + 2) / 3, (rc.y + 2) / 3, (rc.width + 2) / 3, (rc.height + 2) / 3);
-    case DRIZZLE_SCALE_40x:
-      return cv::Rect((rc.x + 3) / 4, (rc.y + 3) / 4, (rc.width + 3) / 4, (rc.height + 3) / 4);
-  }
-  return cv::Rect();
+  return unscale_rect(rc, _opts.drizzleScale);
+//  switch (_opts.drizzleScale) {
+//    case DRIZZLE_SCALE_10x:
+//      return rc;
+//    case DRIZZLE_SCALE_15x:
+//      return cv::Rect((rc.x * 2 + 1) / 3, (rc.y * 2 + 1) / 3, (rc.width * 2 + 1) / 3, (rc.height * 2 + 1) / 3);
+//    case DRIZZLE_SCALE_20x:
+//      return cv::Rect((rc.x + 1) / 2, (rc.y + 1) / 2, (rc.width + 1) / 2, (rc.height + 1) / 2);
+//    case DRIZZLE_SCALE_30x:
+//      return cv::Rect((rc.x + 2) / 3, (rc.y + 2) / 3, (rc.width + 2) / 3, (rc.height + 2) / 3);
+//    case DRIZZLE_SCALE_40x:
+//      return cv::Rect((rc.x + 3) / 4, (rc.y + 3) / 4, (rc.width + 3) / 4, (rc.height + 3) / 4);
+//  }
+//  return cv::Rect();
 }
 
 cv::Size c_canvas_drizzle::unscaleSize(const cv::Size & size) const
 {
-  switch (_opts.drizzleScale) {
-    case DRIZZLE_SCALE_10x:
-      return size;
-    case DRIZZLE_SCALE_15x:
-      return cv::Size((size.width * 2 + 1) / 3, (size.height * 2 + 1) / 3);
-    case DRIZZLE_SCALE_20x:
-      return cv::Size((size.width + 1) / 2, (size.height + 1) / 2);
-    case DRIZZLE_SCALE_30x:
-      return cv::Size((size.width + 2) / 3, (size.height + 2) / 3);
-    case DRIZZLE_SCALE_40x:
-      return cv::Size((size.width + 3) / 4, (size.height + 3) / 4);
-  }
-  return cv::Size();
+  return unscale_size(size, _opts.drizzleScale);
+//  switch (_opts.drizzleScale) {
+//    case DRIZZLE_SCALE_10x:
+//      return size;
+//    case DRIZZLE_SCALE_15x:
+//      return cv::Size((size.width * 2 + 1) / 3, (size.height * 2 + 1) / 3);
+//    case DRIZZLE_SCALE_20x:
+//      return cv::Size((size.width + 1) / 2, (size.height + 1) / 2);
+//    case DRIZZLE_SCALE_30x:
+//      return cv::Size((size.width + 2) / 3, (size.height + 2) / 3);
+//    case DRIZZLE_SCALE_40x:
+//      return cv::Size((size.width + 3) / 4, (size.height + 3) / 4);
+//  }
+//  return cv::Size();
 }
 
 
@@ -557,6 +565,31 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
       break;
     }
 
+#if 1
+    case DRIZZLE_INTERPOLATE_LINEAR:
+    case DRIZZLE_INTERPOLATE_CUBIC:
+    case DRIZZLE_INTERPOLATE_AREA:
+    case DRIZZLE_INTERPOLATE_LANCZOS4:
+    case DRIZZLE_INTERPOLATE_NEAREST:
+      if ( !accDstROI.empty() ) {
+        const cv::Rect remappedValidROI(accDstROI.x - accTopLeft.x, accDstROI.y - accTopLeft.y,
+            accDstROI.width, accDstROI.height);
+
+        cv::Mat remapped_src, remapped_weights;
+        if ( !scaled_remap(src, weights, rmap, _opts.drizzleScale,
+            interpolationFlags(_opts.drizzleMethod), remappedValidROI,
+            remapped_src, remapped_weights, _rmap) ) {
+          CF_ERROR("scaled_remap() fails");
+          return false;
+        }
+
+        if ( !weighted_average_update(remapped_src, remapped_weights, _acc(accDstROI), _cntr(accDstROI)) ) {
+          CF_ERROR("weighted_average_update() fails");
+          return false;
+        }
+      }
+      break;
+#else
     case DRIZZLE_INTERPOLATE_LINEAR:
     case DRIZZLE_INTERPOLATE_CUBIC:
     case DRIZZLE_INTERPOLATE_AREA:
@@ -626,13 +659,13 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
           }
         }
 
-        if ( !weighted_average_update(remapped_src, remapped_weights,
-            _acc(accDstROI), _cntr(accDstROI)) ) {
+        if ( !weighted_average_update(remapped_src, remapped_weights, _acc(accDstROI), _cntr(accDstROI)) ) {
           CF_ERROR("weighted_average_update() fails");
           return false;
         }
       }
       break;
+#endif
 
     default:
       CF_ERROR("Bad or not supported drizzle method %d requested", _opts.drizzleMethod);

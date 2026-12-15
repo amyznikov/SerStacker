@@ -15,7 +15,7 @@
 #include <core/proc/feature2d/c_jovian_ellipse_detector.h>
 #include <core/proc/feature2d/c_jovian_derotation_remap.h>
 #include <core/proc/image_registration/c_frame_registration.h>
-#include <core/average/c_frame_accumulation.h>
+#include <core/average/c_weigthed_average.h>
 #include <core/proc/sharpness_measure/c_lpg_sharpness_measure.h>
 
 

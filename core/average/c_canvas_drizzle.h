@@ -12,6 +12,7 @@
 #include <opencv2/opencv.hpp>
 #include <core/io/debayer.h>
 #include <core/ctrlbind/ctrlbind.h>
+#include "scaled_remap.h"
 
 enum CANVAS_MODE {
   CANVAS_MODE_FIXED,
@@ -35,15 +36,6 @@ enum DRIZZLE_METHOD {
   DRIZZLE_INTERPOLATE_AREA,
   DRIZZLE_INTERPOLATE_LANCZOS4,
   DRIZZLE_INTERPOLATE_NEAREST,
-};
-
-enum DRIZZLE_SCALE
-{
-  DRIZZLE_SCALE_10x = 1,
-  DRIZZLE_SCALE_15x = 2,
-  DRIZZLE_SCALE_20x = 3,
-  DRIZZLE_SCALE_30x = 4,
-  DRIZZLE_SCALE_40x = 5,
 };
 
 struct c_canvas_drizzle_options {

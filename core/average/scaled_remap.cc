@@ -23,14 +23,13 @@ const c_enum_member* members_of<DRIZZLE_SCALE>()
   return members;
 }
 
-bool scaled_remap(cv::InputArray src,
-    cv::InputArray weights,
+bool scaled_remap(cv::InputArray src, cv::InputArray weights,
     cv::InputArray rmap,
     DRIZZLE_SCALE scale,
     int interpolation,
     const cv::Rect & validROI,
-    cv::OutputArray dst_src,
-    cv::OutputArray dst_weights,
+    cv::OutputArray remapped_src,
+    cv::OutputArray remapped_weights,
     cv::Mat2f & scratch_rmap)
 {
   if( src.empty() ) {
@@ -54,33 +53,33 @@ bool scaled_remap(cv::InputArray src,
   if( rmap.empty() ) {
     // No remap given
     if( scale == DRIZZLE_SCALE_10x ) {
-      if( dst_src.needed() ) {
-        src.getMat()(roi).copyTo(dst_src);
+      if( remapped_src.needed() ) {
+        src.getMat()(roi).copyTo(remapped_src);
       }
-      if( dst_weights.needed() ) {
+      if( remapped_weights.needed() ) {
         if( !weights.empty() ) {
-          weights.getMat()(roi).copyTo(dst_weights);
+          weights.getMat()(roi).copyTo(remapped_weights);
         }
         else {
-          dst_weights.release();
+          remapped_weights.release();
         }
       }
     }
     else {
-      if( dst_src.needed() ) {
+      if( remapped_src.needed() ) {
         cv::Mat resized_src;
         cv::resize(src, resized_src, scaledGridSize, 0, 0, interpolation);
-        resized_src(roi).copyTo(dst_src);
+        resized_src(roi).copyTo(remapped_src);
       }
-      if( dst_weights.needed() ) {
+      if( remapped_weights.needed() ) {
         if( !weights.empty() ) {
           cv::Mat resized_weights;
           const int w_interp = (weights.depth() == CV_8U) ? cv::INTER_NEAREST : cv::INTER_LINEAR;
           cv::resize(weights, resized_weights, scaledGridSize, 0, 0, w_interp);
-          resized_weights(roi).copyTo(dst_weights);
+          resized_weights(roi).copyTo(remapped_weights);
         }
         else {
-          dst_weights.release();
+          remapped_weights.release();
         }
       }
     }
@@ -106,22 +105,22 @@ bool scaled_remap(cv::InputArray src,
 
     const cv::Mat2f valid_remap = current_remap(roi);
 
-    if( dst_src.needed() ) {
-      cv::remap(src, dst_src, valid_remap, cv::noArray(),
+    if( remapped_src.needed() ) {
+      cv::remap(src, remapped_src, valid_remap, cv::noArray(),
           interpolation, cv::BORDER_REFLECT101);
     }
 
-    if( dst_weights.needed() ) {
+    if( remapped_weights.needed() ) {
       if( weights.empty() ) {
-        cv::remap(cv::Mat1b(srcSize, 255), dst_weights, valid_remap, cv::noArray(),
+        cv::remap(cv::Mat1b(srcSize, 255), remapped_weights, valid_remap, cv::noArray(),
             cv::INTER_NEAREST, cv::BORDER_CONSTANT);
       }
       else if( weights.depth() == CV_8U ) {
-        cv::remap(weights, dst_weights, valid_remap, cv::noArray(),
+        cv::remap(weights, remapped_weights, valid_remap, cv::noArray(),
             cv::INTER_NEAREST, cv::BORDER_CONSTANT);
       }
       else {
-        cv::remap(weights, dst_weights, valid_remap, cv::noArray(),
+        cv::remap(weights, remapped_weights, valid_remap, cv::noArray(),
             cv::INTER_LINEAR, cv::BORDER_CONSTANT);
       }
     }

@@ -135,8 +135,8 @@ inline cv::Size unscale_size(const cv::Size & size, DRIZZLE_SCALE scale)
 * @param interpolation    OpenCV interpolation method (cv::INTER_LINEAR, cv::INTER_CUBIC, etc.).
 * @param validROI         Region of interest (ROI) in scaled grid coordinates.
 *                         If validROI.empty(), the entire gridSize area is used.
-* @param dst_src          Output warped image.
-* @param dst_weights      Output warped weights or validity mask.
+* @param remapped_src     Output warped image.
+* @param remapped_weights Output warped weights or validity mask.
 * @param scratch_rmap     Temporary buffer for upscaleRemap (to avoid reallocations).
 **/
 bool scaled_remap(cv::InputArray src,
@@ -145,8 +145,8 @@ bool scaled_remap(cv::InputArray src,
     DRIZZLE_SCALE scale,
     int interpolation,
     const cv::Rect & validROI,
-    cv::OutputArray dst_src,
-    cv::OutputArray dst_weights,
+    cv::OutputArray remapped_src,
+    cv::OutputArray remapped_weights,
     cv::Mat2f & scratch_rmap);
 
 #endif /* __scaled_remap_h__ */

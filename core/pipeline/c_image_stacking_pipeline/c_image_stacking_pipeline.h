@@ -12,8 +12,7 @@
 #include <core/proc/feature2d/c_roi_selection.h>
 #include <core/proc/feature2d/c_quick_streak_checker.h>
 #include <core/proc/image_registration/c_frame_registration.h>
-#include <core/average/c_frame_accumulation.h>
-#include <core/average/c_canvas_drizzle.h>
+#include <core/proc/average/c_frame_accumulation.h>
 #include <core/proc/histogram-tools.h>
 #include <core/proc/c_anscombe_transform.h>
 #include <core/proc/focus.h>
@@ -34,7 +33,7 @@ struct c_image_stacking_input_options :
 struct c_image_stacking_frame_accumulation_options
 {
   c_local_variance_map_options sharpness_measure;
-  c_canvas_drizzle_options drizzle;
+  c_frame_accumulation_options accumulation;
   bool enabled = true;
 };
 
@@ -238,9 +237,8 @@ protected:
 
   c_quick_streak_checker _streak_checker;
   c_frame_registration::sptr _frame_registration;
-  c_canvas_drizzle _drizzle;
-//  c_frame_accumulation::ptr _frame_accumulation;
-//  c_weigthed_average::ptr _flow_accumulation;
+  // c_canvas_drizzle _drizzle;
+  c_frame_accumulation::sptr _frame_accumulation;
 
   mutable std::string _output_file_name_postfix;
 

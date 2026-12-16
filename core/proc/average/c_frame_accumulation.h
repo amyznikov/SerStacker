@@ -64,6 +64,10 @@ public:
 
   virtual ~c_frame_accumulation() = default;
   virtual bool istracking() const = 0;
+  virtual DRIZZLE_METHOD method() const = 0;
+  virtual void set_colorid(COLORID colorid) = 0;
+  virtual void release() = 0;
+
   virtual bool add(cv::InputArray src, cv::InputArray mask) = 0;
   virtual bool add(cv::InputArray src, cv::InputArray mask, cv::InputArray rmap, const cv::Point & tl = cv::Point()) = 0;
   virtual bool compute(cv::OutputArray avg, cv::OutputArray mask = cv::noArray(), double dscale = 1.0, int ddepth = -1) const = 0;
@@ -74,6 +78,8 @@ public:
   virtual cv::Mat accumulator() const = 0;
   virtual cv::Mat counter() const = 0;
   virtual int accumulated_frames() const = 0;
+
+
 };
 
 
@@ -94,6 +100,21 @@ public:
   bool istracking() const final
   {
     return _canvas.opts().canvasMode == CANVAS_MODE_TRACKING;
+  }
+
+  DRIZZLE_METHOD method() const final
+  {
+    return _canvas.method();
+  }
+
+  void set_colorid(COLORID colorid) final
+  {
+    _canvas.set_colorid(colorid);
+  }
+
+  void release() final
+  {
+    _canvas.release();
   }
 
   bool add(cv::InputArray src, cv::InputArray mask) final
@@ -162,6 +183,20 @@ public:
   bool istracking() const final
   {
     return false;
+  }
+
+  DRIZZLE_METHOD method() const final
+  {
+    return DRIZZLE_INTERPOLATE_LINEAR;
+  }
+
+  void set_colorid(COLORID /*colorid*/) final
+  {
+  }
+
+  void release() final
+  {
+    _canvas.clear();
   }
 
   bool add(cv::InputArray src, cv::InputArray mask) final

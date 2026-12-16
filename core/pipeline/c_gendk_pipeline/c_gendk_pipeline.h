@@ -10,7 +10,7 @@
 #define __c_gendk_pipeline_h__
 
 #include <core/pipeline/c_image_processing_pipeline.h>
-#include <core/average/c_weigthed_average.h>
+#include <core/proc/average/c_weigthed_average.h>
 #include <core/proc/pixtype.h>
 
 struct c_gendk_pipeline_input_options

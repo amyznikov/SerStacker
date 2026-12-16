@@ -163,13 +163,7 @@ static void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<Roo
 {
   using S = c_image_stacking_frame_accumulation_options;
 
-  ctlbind(ctls, ctx(&S::drizzle));
-
-  //  ctlbind_expandable_group(ctls, "Drizzle Options...", "");
-  //  ctlbind(ctls, "Acc. Method:", ctx(&S::drizzle.method));
-  //    ctlbind(ctls, "Drizzle scale:", ctx(&S::drizzle_scale));
-  //    ctlbind(ctls, "Drop scale:", ctx(&S::drizzle_drop_scale));
-  //  ctlbind_end_group(ctls);
+  ctlbind(ctls, ctx(&S::accumulation));
 
   ctlbind_expandable_group(ctls, "Sharpness measure", "");
     ctlbind(ctls, ctx(&S::sharpness_measure));
@@ -183,10 +177,6 @@ static void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<Roo
       });
 
   ctlbind_end_group(ctls);
-
-//  ctlbind_expandable_group(ctls, "focus_stack", "");
-//    ctlbind(ctls, ctx(&S::fs));
-//  ctlbind_end_group(ctls);
 }
 
 template<class RootObjectType>
@@ -460,12 +450,11 @@ bool c_image_stacking_pipeline::preset(const std::string & preset_name)
     _master_options.registration.ecc.ecch.method = ECC_ALIGN_INVERSE_COMPOSITIONAL_LM;
     _master_options.registration.enable_eccflow_registration = false;
 
-//    _master_options.accumulation.accumulation_method = frame_accumulation_weighted_average;
-//    _stack_options.accumulation.accumulation_method = frame_accumulation_weighted_average;
     _master_options.accumulation.enabled = true;
-    _master_options.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
-    _master_options.accumulation.drizzle.dropSize = 1.0;
-    _master_options.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
+    _master_options.accumulation.accumulation.method = FRAME_ACCUMULATION_CANVAS_DRIZZLE;
+    _master_options.accumulation.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
+    _master_options.accumulation.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
+    _master_options.accumulation.accumulation.drizzle.dropSize = 1.0;
 
     _stack_options.registration.motion_type = IMAGE_MOTION_TRANSLATION;
     _stack_options.registration.enable_feature_registration = false;
@@ -478,11 +467,11 @@ bool c_image_stacking_pipeline::preset(const std::string & preset_name)
     _stack_options.registration.eccflow.max_pyramid_level = 3;
 
     _stack_options.accumulation.enabled = true;
-    _stack_options.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
-    _stack_options.accumulation.drizzle.dropSize = 1.0;
-    _stack_options.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
+    _stack_options.accumulation.accumulation.method = FRAME_ACCUMULATION_CANVAS_DRIZZLE;
+    _stack_options.accumulation.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
+    _stack_options.accumulation.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
+    _stack_options.accumulation.accumulation.drizzle.dropSize = 1.0;
 
-    // _upscale_options.upscale = frame_upscale_none;
     return true;
   }
 
@@ -501,11 +490,12 @@ bool c_image_stacking_pipeline::preset(const std::string & preset_name)
     _master_options.registration.enable_ecc_registration = true;
     _master_options.registration.ecc.ecch.method = ECC_ALIGN_INVERSE_COMPOSITIONAL_LM;
     _master_options.registration.enable_eccflow_registration = false;
-    //_master_options.accumulation.accumulation_method = frame_accumulation_weighted_average;
+
     _master_options.accumulation.enabled = true;
-    _master_options.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
-    _master_options.accumulation.drizzle.dropSize = 1.0;
-    _master_options.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
+    _master_options.accumulation.accumulation.method = FRAME_ACCUMULATION_CANVAS_DRIZZLE;
+    _master_options.accumulation.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
+    _master_options.accumulation.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
+    _master_options.accumulation.accumulation.drizzle.dropSize = 1.0;
 
     _stack_options.registration.motion_type = IMAGE_MOTION_TRANSLATION;
     _stack_options.registration.enable_feature_registration = true;
@@ -522,13 +512,13 @@ bool c_image_stacking_pipeline::preset(const std::string & preset_name)
     _stack_options.registration.eccflow.support_scale = 4;
     _stack_options.registration.eccflow.max_pyramid_level = 3;
     _stack_options.registration.eccflow.min_image_size = -1;
-    //_stack_options.accumulation.accumulation_method = frame_accumulation_weighted_average;
-    _stack_options.accumulation.enabled = true;
-    _stack_options.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
-    _stack_options.accumulation.drizzle.dropSize = 1.0;
-    _stack_options.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
 
-    //_upscale_options.upscale = frame_upscale_none;
+    _stack_options.accumulation.enabled = true;
+    _stack_options.accumulation.accumulation.method = FRAME_ACCUMULATION_CANVAS_DRIZZLE;
+    _stack_options.accumulation.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
+    _stack_options.accumulation.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
+    _stack_options.accumulation.accumulation.drizzle.dropSize = 1.0;
+
     return true;
   }
 
@@ -549,11 +539,12 @@ bool c_image_stacking_pipeline::preset(const std::string & preset_name)
     _master_options.registration.enable_ecc_registration = false;
     _master_options.registration.ecc.ecch.method = ECC_ALIGN_INVERSE_COMPOSITIONAL_LM;
     _master_options.registration.enable_eccflow_registration = false;
-    //_master_options.accumulation.accumulation_method = frame_accumulation_weighted_average;
+
     _master_options.accumulation.enabled = true;
-    _master_options.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
-    _master_options.accumulation.drizzle.dropSize = 1.0;
-    _master_options.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
+    _master_options.accumulation.accumulation.method = FRAME_ACCUMULATION_CANVAS_DRIZZLE;
+    _master_options.accumulation.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
+    _master_options.accumulation.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
+    _master_options.accumulation.accumulation.drizzle.dropSize = 1.0;
 
     _stack_options.registration.motion_type = IMAGE_MOTION_AFFINE;
     _stack_options.registration.enable_feature_registration = true;
@@ -563,11 +554,12 @@ bool c_image_stacking_pipeline::preset(const std::string & preset_name)
     _stack_options.registration.enable_ecc_registration = false;
     _stack_options.registration.ecc.ecch.method = ECC_ALIGN_INVERSE_COMPOSITIONAL_LM;
     _stack_options.registration.enable_eccflow_registration = false;
-    //_stack_options.accumulation.accumulation_method = frame_accumulation_weighted_average;
+
     _stack_options.accumulation.enabled = true;
-    _stack_options.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
-    _stack_options.accumulation.drizzle.dropSize = 1.0;
-    _stack_options.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
+    _stack_options.accumulation.accumulation.method = FRAME_ACCUMULATION_CANVAS_DRIZZLE;
+    _stack_options.accumulation.accumulation.drizzle.drizzleMethod = DRIZZLE_RGB;
+    _stack_options.accumulation.accumulation.drizzle.drizzleScale = DRIZZLE_SCALE_10x;
+    _stack_options.accumulation.accumulation.drizzle.dropSize = 1.0;
   }
 
   return false;
@@ -594,8 +586,8 @@ c_frame_registration::sptr c_image_stacking_pipeline::create_frame_registration(
 
 bool c_image_stacking_pipeline::setup_frame_accumulation(const c_image_stacking_frame_accumulation_options & opts)
 {
-  if ( !_drizzle.setup(opts.drizzle) ) {
-    CF_ERROR("_drizzle.setup() fails");
+  if ( !(_frame_accumulation = create_frame_accumulation(opts.accumulation)) ) {
+    CF_ERROR("create_frame_accumulation() fails");
     return false;
   }
   return true;
@@ -672,9 +664,7 @@ bool c_image_stacking_pipeline::initialize_pipeline()
     _output_file_name_postfix.clear();
     _output_file_name.clear();
     _frame_registration.reset();
-    _drizzle.release();
-//    _frame_accumulation.reset();
-//    _flow_accumulation.reset();
+    _frame_accumulation.reset();
     _generating_master_frame = false;
     _master_options.registration.feature_registration.estimate_options.epipolar_derotation.camera_intrinsics = _camera_intrinsics;
     _stack_options.registration.feature_registration.estimate_options.epipolar_derotation.camera_intrinsics = _camera_intrinsics;
@@ -689,17 +679,21 @@ bool c_image_stacking_pipeline::initialize_pipeline()
 
   CF_DEBUG("Output path='%s'", this->_output_path.c_str());
 
-  if( _master_options.accumulation.enabled && _master_options.registration.enable_eccflow_registration ) {
-    if( _master_options.accumulation.drizzle.canvasMode == CANVAS_MODE_TRACKING ) {
+  if ( _master_options.accumulation.enabled && _master_options.registration.enable_eccflow_registration ) {
+    const auto & acc = _master_options.accumulation.accumulation;
+    if ( acc.method == FRAME_ACCUMULATION_CANVAS_DRIZZLE &&
+        acc.drizzle.canvasMode == CANVAS_MODE_TRACKING ) {
       CF_ERROR("Not supported combination of master registration and accumulation options:\n"
           "eccflow is not supported with CANVAS_MODE_TRACKING");
       return false;
     }
   }
 
-  if( _stack_options.accumulation.enabled && _stack_options.registration.enable_eccflow_registration ) {
-    if( _stack_options.accumulation.drizzle.canvasMode == CANVAS_MODE_TRACKING ) {
-      CF_ERROR("Not supported combination of stack registration and accumulation options:\n"
+  if ( _stack_options.accumulation.enabled && _stack_options.registration.enable_eccflow_registration ) {
+    const auto & acc = _stack_options.accumulation.accumulation;
+    if ( acc.method == FRAME_ACCUMULATION_CANVAS_DRIZZLE &&
+        acc.drizzle.canvasMode == CANVAS_MODE_TRACKING ) {
+      CF_ERROR("Not supported combination of master registration and accumulation options:\n"
           "eccflow is not supported with CANVAS_MODE_TRACKING");
       return false;
     }
@@ -718,14 +712,7 @@ void c_image_stacking_pipeline::cleanup_pipeline()
 
   _streak_checker.clear();
   _frame_registration.reset();
-  _drizzle.release();
-
-  //_flow_accumulation.reset();
-//  if ( _frame_accumulation ) {
-//    _frame_accumulation->clear();
-//    _frame_accumulation.reset();
-//  }
-
+  _frame_accumulation.reset();
 
   set_pipeline_stage(stacking_stage_idle);
 }
@@ -768,8 +755,11 @@ bool c_image_stacking_pipeline::run_image_stacking()
     double reference_timestamp = 0;
 
     // For CANVAS_MODE_TRACKING the very first camera frame will set as initial reference
-    if( _stack_options.accumulation.drizzle.canvasMode != CANVAS_MODE_TRACKING ) {
-      if( !create_reference_frame(reference_frame, reference_mask, &reference_timestamp) ) {
+    const auto & stack_acc = _stack_options.accumulation.accumulation;
+    const bool is_tracking = stack_acc.method == FRAME_ACCUMULATION_CANVAS_DRIZZLE &&
+        stack_acc.drizzle.canvasMode == CANVAS_MODE_TRACKING;
+    if ( !is_tracking ) {
+      if ( !create_reference_frame(reference_frame, reference_mask, &reference_timestamp) ) {
         CF_ERROR("create_reference_frame() fails");
         return false;
       }
@@ -835,12 +825,9 @@ bool c_image_stacking_pipeline::run_image_stacking()
     CF_DEBUG("input_sequence->size()=%d", _input_sequence->size());
     set_status_msg("RUNNING ...");
 
-    const int start_pos =
-        std::max(_input_options.start_frame_index, 0);
-
+    const int start_pos = std::max(_input_options.start_frame_index, 0);
     const int end_pos = _input_options.max_input_frames < 1 ? _input_sequence->size() :
         std::min(_input_sequence->size(), _input_options.start_frame_index + _input_options.max_input_frames);
-
 
     if ( !(fOk = process_input_sequence(_input_sequence, start_pos, end_pos)) ) {
       CF_ERROR("process_input_sequence() fails");
@@ -851,27 +838,23 @@ bool c_image_stacking_pipeline::run_image_stacking()
     set_status_msg("FINISHING ...");
 
     // Flush accumulators
-    if ( _stack_options.accumulation.enabled ) {
+    if ( _frame_accumulation ) {
 
       cv::Mat avg, acc, accw;
       cv::Mat1b msk;
 
-      if ( true ) {
-        // lock_guard lock(mutex());
-
-        if( !_drizzle.compute(avg, msk) ) {
-          CF_ERROR("ERROR: frame_accumulation->compute() fails");
-        }
-        else {
-          if( _output_options.save_acc ) {
-            if( (acc = _drizzle.accumulator()).empty() ) {
-              CF_ERROR("frame_accumulation->get_accumulator() returned empty acc image");
-            }
+      if( !_frame_accumulation->compute(avg, msk) ) {
+        CF_ERROR("ERROR: _frame_accumulation->compute() fails");
+      }
+      else {
+        if( _output_options.save_acc ) {
+          if( (acc = _frame_accumulation->accumulator()).empty() ) {
+            CF_ERROR("_frame_accumulation->accumulator() returned empty acc image");
           }
-          if( _output_options.save_accw || _output_options.save_substacks ) {
-            if( (accw = _drizzle.counter()).empty() ) {
-              CF_ERROR("frame_accumulation->get_acc_counters() returned empty accw image");
-            }
+        }
+        if( _output_options.save_accw || _output_options.save_substacks ) {
+          if( (accw = _frame_accumulation->counter()).empty() ) {
+            CF_ERROR("_frame_accumulation->counter() returned empty accw image");
           }
         }
       }
@@ -916,11 +899,8 @@ bool c_image_stacking_pipeline::run_image_stacking()
           }
           else {
 
-            output_file_name =
-                ssprintf("%s/%s%s.32F.PP.tiff",
-                    _output_path.c_str(),
-                    csequence_name(),
-                    _output_file_name_postfix.c_str());
+            output_file_name = ssprintf("%s/%s%s.32F.PP.tiff", _output_path.c_str(),
+                csequence_name(), _output_file_name_postfix.c_str());
 
             CF_DEBUG("Saving '%s'", output_file_name.c_str());
             if ( !write_image(_output_file_name = output_file_name, _output_options, avg, msk) ) {
@@ -1055,8 +1035,10 @@ bool c_image_stacking_pipeline::create_reference_frame(cv::Mat & reference_frame
     return false;
   }
 
+  const auto & master_acc = _master_options.accumulation.accumulation;
   const bool need_raw_bayer_image = _master_options.accumulation.enabled &&
-      _master_options.accumulation.drizzle.drizzleMethod == DRIZZLE_CFA;
+      master_acc.method == FRAME_ACCUMULATION_CANVAS_DRIZZLE &&
+      master_acc.drizzle.drizzleMethod == DRIZZLE_CFA;
 
   if( !read_input_frame(master_sequence, _input_options, reference_frame, reference_mask, current_colorid, is_external_master_file, need_raw_bayer_image) ) {
     CF_FATAL("read_input_frame(reference_frame) fails for master_frame_pos=%d",
@@ -1188,22 +1170,18 @@ bool c_image_stacking_pipeline::create_reference_frame(cv::Mat & reference_frame
     }
 
     // Read accumulators back
-    if( true ) {
-      // lock_guard lock(mutex());
-
-      if( _drizzle.accumulated_frames() < 1 ) {
-        CF_ERROR("ERROR: No frames accumulated for reference frame");
-        return false;
-      }
-
-      if( !_drizzle.compute(reference_frame, reference_mask) ) {
-        CF_ERROR("ERROR: frame_accumulation_->compute() fails");
-        return false;
-      }
-
-      average_pyramid_inpaint(reference_frame, reference_mask,
-          reference_frame, reference_mask, 20);
+    if ( !_frame_accumulation || _frame_accumulation->accumulated_frames() < 1 ) {
+      CF_ERROR("ERROR: No frames accumulated for reference frame");
+      return false;
     }
+
+    if ( !_frame_accumulation->compute(reference_frame, reference_mask) ) {
+      CF_ERROR("ERROR: _frame_accumulation->compute() fails");
+      return false;
+    }
+
+    average_pyramid_inpaint(reference_frame, reference_mask,
+        reference_frame, reference_mask, 20);
 
     if( canceled() ) {
       return false;
@@ -1217,14 +1195,13 @@ bool c_image_stacking_pipeline::create_reference_frame(cv::Mat & reference_frame
         reference_mask);
   }
 
-  if( true ) {
+  if ( true ) {
     lock_guard lock(mutex());
 
     _frame_registration.reset();
-    _drizzle.release();
+    _frame_accumulation.reset();
 
-    if( master_options.unsharp_sigma > 0 && master_options.unsharp_alpha > 0 ) {
-
+    if ( master_options.unsharp_sigma > 0 && master_options.unsharp_alpha > 0 ) {
       unsharp_mask(reference_frame, reference_frame,
           master_options.unsharp_sigma,
           master_options.unsharp_alpha);
@@ -1454,22 +1431,27 @@ bool c_image_stacking_pipeline::create_reference_frame(cv::Mat & reference_frame
 bool c_image_stacking_pipeline::accumulate_frame(cv::InputArray current_frame, cv::InputArray current_weights,
     cv::InputArray current_remap, COLORID current_colorid, const cv::Point & tl)
 {
+  if ( !_frame_accumulation ) {
+    CF_ERROR("_frame_accumulation is null");
+    return false;
+  }
+
   const COLORID colorid =
-      _drizzle.method() == DRIZZLE_CFA ?
+      _frame_accumulation->method() == DRIZZLE_CFA ?
           _raw_bayer_colorid :
           current_colorid;
 
-  _drizzle.set_colorid(colorid);
+  _frame_accumulation->set_colorid(colorid);
 
-  if( is_bayer_pattern(colorid) ) {
-    if( !_drizzle.add(_raw_bayer_image, current_weights, current_remap, tl) ) {
-      CF_ERROR(" _drizzle.add(_raw_bayer_image) fails");
+  if ( is_bayer_pattern(colorid) ) {
+    if ( !_frame_accumulation->add(_raw_bayer_image, current_weights, current_remap, tl) ) {
+      CF_ERROR("_frame_accumulation->add(_raw_bayer_image) fails");
       return false;
     }
   }
   else {
-    if( !_drizzle.add(current_frame, current_weights, current_remap, tl) ) {
-      CF_ERROR(" _drizzle.add(current_frame) fails");
+    if ( !_frame_accumulation->add(current_frame, current_weights, current_remap, tl) ) {
+      CF_ERROR("_frame_accumulation->add(current_frame) fails");
       return false;
     }
   }
@@ -1502,7 +1484,10 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
           _stack_options.accumulation;
 
   const bool is_bayer_accumulate = accumulation.enabled &&
-      accumulation.drizzle.drizzleMethod == DRIZZLE_CFA;
+      accumulation.accumulation.method == FRAME_ACCUMULATION_CANVAS_DRIZZLE &&
+      accumulation.accumulation.drizzle.drizzleMethod == DRIZZLE_CFA;
+
+  const bool is_tracking = _frame_accumulation && _frame_accumulation->istracking();
 
   if ( !input_sequence->seek(startpos) ) {
     CF_ERROR("input_sequence->seek(startpos=%d) fails", startpos);
@@ -1588,7 +1573,6 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
       }
     }
     if( _output_options.save_preprocessed_frames ) {
-      CF_DEBUG("X: current_colorid=%d (%s)", (int)(current_colorid), toCString(current_colorid));
       if( !save_preprocessed_video(current_frame, current_mask, curpos, current_colorid) ) {
         CF_ERROR("save_preprocessed_video() fails");
         return false;
@@ -1684,28 +1668,28 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
       _frame_registration->set_current_timestamp(input_sequence->last_ts(),
           input_sequence->has_last_ts());
 
-      if ( _drizzle.mode() == CANVAS_MODE_TRACKING ) {
-        if ( _drizzle.accumulated_frames() < 1 ) {
+      if ( is_tracking ) {
+        if ( _frame_accumulation->accumulated_frames() < 1 ) {
           need_registration = false;
-          current_reference_crop = cv::Rect(0,0,0,0);
+          current_reference_crop = cv::Rect(0, 0, 0, 0);
         }
-        else if ( !_drizzle.getReferenceCrop(current_reference_frame, current_reference_mask, current_reference_crop) ) {
-          CF_ERROR("[F %d] getReferenceCrop() fails");
+        else if ( !_frame_accumulation->get_reference_crop(current_reference_frame, current_reference_mask, current_reference_crop) ) {
+          CF_ERROR("[F %d] get_reference_crop() fails", curpos);
           return false;
         }
         else {
-          if( canceled() ) {
+          if ( canceled() ) {
             set_status_msg("canceled");
             break;
           }
 
-          CF_DEBUG("[F %d] call  setup_reference_frame(): %dx%d", curpos, current_reference_frame.cols, current_reference_frame.rows);
+          CF_DEBUG("[F %d] call setup_reference_frame(): %dx%d", curpos, current_reference_frame.cols, current_reference_frame.rows);
           if ( !_frame_registration->setup_reference_frame(current_reference_frame, current_reference_mask) ) {
-            CF_ERROR("[F %d] setup_reference_frame() fails");
+            CF_ERROR("[F %d] setup_reference_frame() fails", curpos);
             return false;
           }
 
-          if( canceled() ) {
+          if ( canceled() ) {
             set_status_msg("canceled");
             break;
           }
@@ -1807,9 +1791,9 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
 
 
       bool reset_reference_frame = false;
-      if( !_generating_master_frame && _output_options.save_substacks && _output_options.substack_frames > 0 ) {
+      if ( !_generating_master_frame && _output_options.save_substacks && _output_options.substack_frames > 0 && _frame_accumulation ) {
 
-        if( _drizzle.accumulated_frames() >= _output_options.substack_frames ) {
+        if ( _frame_accumulation->accumulated_frames() >= _output_options.substack_frames ) {
           reset_reference_frame = true;
         }
         else if ( _output_options.max_substack_translation > 0 && _frame_registration ) {
@@ -1824,26 +1808,26 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
           }
         }
 
-        if( reset_reference_frame ) {
+        if ( reset_reference_frame ) {
 
           cv::Mat avgc, avgw;
 
-          if( !_drizzle.compute(avgc) ) {
+          if ( !_frame_accumulation->compute(avgc) ) {
             CF_ERROR("_frame_accumulation->compute() fails for substack image");
           }
           else {
-            avgw = _drizzle.counter();
+            avgw = _frame_accumulation->counter();
           }
 
-          if( !avgc.empty() && !flush_substack_frame(avgc, avgw) ) {
+          if ( !avgc.empty() && !flush_substack_frame(avgc, avgw) ) {
             CF_ERROR("flush_substack_frame() fails");
             return false;
           }
 
-          if( true ) {
+          if ( true ) {
             CF_DEBUG("[F %6d] RESET REFERENCE FRAME", curpos);
             lock_guard lock(mutex());
-            _drizzle.clear();
+            _frame_accumulation->clear();
             _frame_registration->setup_reference_frame(current_grayscale_frame, current_binary_mask);
           }
 
@@ -1853,10 +1837,6 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
           }
         }
       }
-
-      /////////////////
-
-      //current_remap = _frame_registration->current_remap();
     }
 
     /////////////////////////////////////////////////////////////////////////////////
@@ -1874,14 +1854,14 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
 
     /////////////////////////////////////////////////////////////////////////////////
 
-    if ( accumulation.enabled || (_frame_registration && _drizzle.mode() == CANVAS_MODE_TRACKING)) {
+    if ( accumulation.enabled || (_frame_registration && is_tracking) ) {
 
       cv::Mat2f current_remap;
       cv::Point tl;
 
       if ( _frame_registration ) {
 
-        if ( _drizzle.mode() != CANVAS_MODE_TRACKING  ) {
+        if ( !is_tracking ) {
           current_remap = _frame_registration->current_remap();
         }
         else if ( !current_reference_crop.empty() ) {
@@ -2030,50 +2010,28 @@ bool c_image_stacking_pipeline::get_display_image(cv::OutputArray dst, cv::Outpu
       return true;
 
     case stacking_stage_generate_reference_frame:
-      case stacking_stage_in_progress:
-      case stacking_stage_finishing: {
-        if( _drizzle.accumulated_frames() > 0 ) {
-
-          if ( _preview_display <= 0 ) {
-            if( !_drizzle.compute(dst, dst_mask, _input_bpp > 1 ? (1 << _input_bpp) : 1) ) {
-              CF_ERROR("frame_accumulation_->compute() fails");
-              return false;
-            }
+    case stacking_stage_in_progress:
+    case stacking_stage_finishing: {
+      if ( _frame_accumulation && _frame_accumulation->accumulated_frames() > 0 ) {
+        if ( _preview_display <= 0 ) {
+          if ( !_frame_accumulation->compute(dst, dst_mask, _input_bpp > 1 ? (1 << _input_bpp) : 1) ) {
+            CF_ERROR("_frame_accumulation->compute() fails");
+            return false;
           }
-          else { // if (_preview_display == 1 ) {
-            //_drizzle.counter().copyTo(dst);
-            dst.assign(_drizzle.counter()); // may be dangerous
-            dst_mask.release();
-          }
-//          else {
-//            if ( !_frame_registration )  {
-//              dst.release();
-//            }
-//            else {
-//              remap2optflow(_frame_registration->current_remap(), dst);
-//            }
-//            dst_mask.release();
-//          }
-
-          return true;
         }
-        break;
+        else {
+          dst.assign(_frame_accumulation->counter());
+          dst_mask.release();
+        }
+
+        return true;
       }
+      break;
+    }
   }
 
   return false;
 }
-
-
-
-//bool c_image_stacking_pipeline::upscale_required(bool generating_master_frame) const
-//{
-//  if ( generating_master_frame ) {
-//    return false;
-//  }
-//
-//  return _upscale_options.upscale_option != frame_upscale_none ;
-//}
 
 bool c_image_stacking_pipeline::write_image(const std::string & output_file_name,
     const c_image_stacking_output_options & output_options,
@@ -2168,59 +2126,27 @@ bool c_image_stacking_pipeline::serialize(c_config_setting settings, bool save)
 
     c_image_stacking_frame_accumulation_options & opts = _master_options.accumulation;
     SERIALIZE_OPTION(section, save, opts, enabled);
-    if( auto group = SERIALIZE_GROUP(section, save, "drizzle") ) {
-      serialize_canvas_drizzle_options(group, save, opts.drizzle);
+    if ( auto group = SERIALIZE_GROUP(section, save, "accumulation") ) {
+      serialize_frame_accumulation_options(group, save, opts.accumulation);
     }
-
-
-//    SERIALIZE_OPTION(section, save, opts, accumulation_method);
-//    SERIALIZE_OPTION(section, save, opts, drizzle_scale);
-//    SERIALIZE_OPTION(section, save, opts, drizzle_drop_scale);
 
     if( auto group = SERIALIZE_GROUP(section, save, "sharpness_measure") ) {
       serialize_local_variance_map_options(group, save, opts.sharpness_measure);
     }
-
-//    if( (subsection = get_group(section, save, "c_laplacian_pyramid_focus_stacking")) ) {
-//
-//      c_laplacian_pyramid_focus_stacking::options &fs = opts.fs;
-//
-//      SERIALIZE_OPTION(subsection, save, fs, fusing_policy);
-//      SERIALIZE_OPTION(subsection, save, fs, inpaint_mask_holes);
-//      SERIALIZE_OPTION(subsection, save, fs, avgchannel);
-//      SERIALIZE_OPTION(subsection, save, fs, kradius);
-//      SERIALIZE_OPTION(subsection, save, fs, inpaint_mask_holes);
-//    }
   }
 
   if( (section = get_group(settings, save, "stack_accumulation")) ) {
 
     c_image_stacking_frame_accumulation_options & opts = _stack_options.accumulation;
     SERIALIZE_OPTION(section, save, opts, enabled);
-    if( auto group = SERIALIZE_GROUP(section, save, "drizzle") ) {
-      serialize_canvas_drizzle_options(group, save, opts.drizzle);
+    if ( auto group = SERIALIZE_GROUP(section, save, "accumulation") ) {
+      serialize_frame_accumulation_options(group, save, opts.accumulation);
     }
-
-//    SERIALIZE_OPTION(section, save, opts, accumulation_method);
-//    SERIALIZE_OPTION(section, save, opts, drizzle_scale);
-//    SERIALIZE_OPTION(section, save, opts, drizzle_drop_scale);
-
     if( auto group = SERIALIZE_GROUP(section, save, "sharpness_measure") ) {
       serialize_local_variance_map_options(group, save, opts.sharpness_measure);
     }
-
-//    if( (subsection = get_group(section, save, "c_laplacian_pyramid_focus_stacking")) ) {
-//
-//      c_laplacian_pyramid_focus_stacking::options &fs = opts.fs;
-//      SERIALIZE_OPTION(subsection, save, fs, fusing_policy);
-//      SERIALIZE_OPTION(subsection, save, fs, inpaint_mask_holes);
-//      SERIALIZE_OPTION(subsection, save, fs, avgchannel);
-//      SERIALIZE_OPTION(subsection, save, fs, kradius);
-//      SERIALIZE_OPTION(subsection, save, fs, inpaint_mask_holes);
-//    }
   }
 
-  // c_image_stacking_output_options output_options_;
   if( (section = get_group(settings, save, "output")) ) {
 
     SERIALIZE_OPTION(section, save, _output_options, output_directory);
@@ -2715,7 +2641,7 @@ bool c_image_stacking_pipeline::save_incremental_video(int seqindex)
   }
 
   cv::Mat current_frame, current_mask;
-  if ( !_drizzle.compute(current_frame, current_mask) ) {
+  if ( !_frame_accumulation->compute(current_frame, current_mask) ) {
     CF_ERROR("_drizzle.compute() fails");
     return false;
   }

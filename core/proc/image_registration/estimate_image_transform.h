@@ -34,7 +34,13 @@ struct c_estimate_image_transform_options
     // parameters for estimate_translation_and_rotation()
     double rmse_threshold = 1e-6;
     int max_iterations = 10;
-  } euclidean;
+  } rotation_and_translation;
+
+  struct {
+    // parameters for estimate_translation_and_scale()
+    double rmse_threshold = 1e-6;
+    int max_iterations = 10;
+  } scale_and_translation;
 
   struct {
     // parameters for estimate_total_euclidean_transform()
@@ -43,7 +49,7 @@ struct c_estimate_image_transform_options
     ROBUST_METHOD method = ROBUST_METHOD_LMEDS;
     int maxIters = 2000;
     int refineIters = 10;
-  } scaled_euclidean;
+  } total_euclidean;
 
   struct {
     // parameters for estimate_affine_transform()
@@ -118,6 +124,11 @@ bool estimate_translation_and_rotation(c_euclidean_image_transform * transform,
     const std::vector<cv::Point2f> & matched_reference_positions,
     const c_estimate_image_transform_options & opts);
 
+bool estimate_translation_and_scale(c_euclidean_image_transform * transform,
+    const std::vector<cv::Point2f> & matched_current_positions,
+    const std::vector<cv::Point2f> & matched_reference_positions,
+    const c_estimate_image_transform_options & opts);
+
 bool estimate_euclidean_transform(c_euclidean_image_transform * transform,
     const std::vector<cv::Point2f> & matched_current_positions,
     const std::vector<cv::Point2f> & matched_reference_positions,
@@ -171,13 +182,17 @@ static inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_cont
     ctlbind(ctls, "rmse_factor", CTL_CONTEXT(ctx, rmse_factor), "");
   });
 
-  // translation + rotation
-  ctlbind_expandable_group(ctls, "Euclidean", [&, ctx = CTL_CONTEXT(ctx, euclidean)]() {
+  ctlbind_expandable_group(ctls, "Rotation + Translation", [&, ctx = CTL_CONTEXT(ctx, rotation_and_translation)]() {
     ctlbind(ctls, "max_iterations", CTL_CONTEXT(ctx, max_iterations), "");
     ctlbind(ctls, "rmse_threshold", CTL_CONTEXT(ctx, rmse_threshold ), "");
   });
 
-  ctlbind_expandable_group(ctls, "ScaledEuclidean", [&, ctx = CTL_CONTEXT(ctx, scaled_euclidean)]() {
+  ctlbind_expandable_group(ctls, "Scale + Translation", [&, ctx = CTL_CONTEXT(ctx, scale_and_translation)]() {
+    ctlbind(ctls, "max_iterations", CTL_CONTEXT(ctx, max_iterations), "");
+    ctlbind(ctls, "rmse_threshold", CTL_CONTEXT(ctx, rmse_threshold ), "");
+  });
+
+  ctlbind_expandable_group(ctls, "Total Euclidean", [&, ctx = CTL_CONTEXT(ctx, total_euclidean)]() {
     ctlbind(ctls, "method", CTL_CONTEXT(ctx, method), "");
     ctlbind(ctls, "maxIters", CTL_CONTEXT(ctx, maxIters), "");
     ctlbind(ctls, "ransacReprojThreshold", CTL_CONTEXT(ctx, ransacReprojThreshold), "");

@@ -13,17 +13,18 @@ template<>
 const c_enum_member * members_of<IMAGE_MOTION_TYPE>()
 {
   static const c_enum_member members[] = {
-      { IMAGE_MOTION_TRANSLATION, "TRANSLATION", "translation" },
-      { IMAGE_MOTION_EUCLIDEAN, "EUCLIDEAN", "Rotation + Translation" },
-      { IMAGE_MOTION_SCALED_EUCLIDEAN, "SCALED_EUCLIDEAN", "Scale * Rotation + Translation" },
-      { IMAGE_MOTION_AFFINE, "AFFINE", "AFFINE" },
-      { IMAGE_MOTION_HOMOGRAPHY, "HOMOGRAPHY", "HOMOGRAPHY" },
-      { IMAGE_MOTION_SEMI_QUADRATIC, "SEMI_QUADRATIC", "SEMI_QUADRATIC" },
-      { IMAGE_MOTION_QUADRATIC, "QUADRATIC", "QUADRATIC" },
-      { IMAGE_MOTION_EPIPOLAR_DEROTATION, "EPIPOLAR_DEROTATION", "EPIPOLAR_DEROTATION" },
-      { IMAGE_MOTION_PRH, "PRH", "Pure Rotation Homography" },
+      { IMAGE_MOTION_TRANSLATION,               "TRANSLATION",              "Translation" },
+      { IMAGE_MOTION_ROTATION_AND_TRANSLATION,  "ROTATION_AND_TRANSLATION", "Rotation + Translation" },
+      { IMAGE_MOTION_SCALE_AND_TRANSLATION,     "SCALE_AND_TRANSLATION",    "Scale + Translation" },
+      { IMAGE_MOTION_TOTAL_EUCLIDEAN,           "TOTAL_EUCLIDEAN",          "Scale * Rotation + Translation" },
+      { IMAGE_MOTION_AFFINE,                    "AFFINE",                   "AFFINE" },
+      { IMAGE_MOTION_HOMOGRAPHY,                "HOMOGRAPHY",               "HOMOGRAPHY" },
+      { IMAGE_MOTION_SEMI_QUADRATIC,            "SEMI_QUADRATIC",           "SEMI_QUADRATIC" },
+      { IMAGE_MOTION_QUADRATIC,                 "QUADRATIC",                "QUADRATIC" },
+      { IMAGE_MOTION_EPIPOLAR_DEROTATION,       "EPIPOLAR_DEROTATION",      "EPIPOLAR_DEROTATION" },
+      { IMAGE_MOTION_PRH,                       "PRH",                      "Pure Rotation Homography" },
 
-      { IMAGE_MOTION_UNKNOWN},
+      { IMAGE_MOTION_UNKNOWN },
   };
 
   return members;
@@ -32,15 +33,20 @@ const c_enum_member * members_of<IMAGE_MOTION_TYPE>()
 c_image_transform::sptr create_image_transform(IMAGE_MOTION_TYPE type)
 {
   switch (type) {
-    case IMAGE_MOTION_EUCLIDEAN: {
+    case IMAGE_MOTION_TRANSLATION:
+      return c_image_transform::sptr(new c_translation_image_transform());
+    case IMAGE_MOTION_SCALE_AND_TRANSLATION: {
+      c_euclidean_image_transform::sptr t(new c_euclidean_image_transform());
+      t->set_fix_rotation(true);
+      return t;
+    }
+    case IMAGE_MOTION_ROTATION_AND_TRANSLATION: {
       c_euclidean_image_transform::sptr t(new c_euclidean_image_transform());
       t->set_fix_scale(true);
       return t;
     }
-    case IMAGE_MOTION_SCALED_EUCLIDEAN:
+    case IMAGE_MOTION_TOTAL_EUCLIDEAN:
       return c_image_transform::sptr(new c_euclidean_image_transform());
-    case IMAGE_MOTION_TRANSLATION:
-      return c_image_transform::sptr(new c_translation_image_transform());
     case IMAGE_MOTION_AFFINE:
       return c_image_transform::sptr(new c_affine_image_transform());
     case IMAGE_MOTION_HOMOGRAPHY:
@@ -85,10 +91,13 @@ bool get_image_transform_params(const c_image_transform::sptr & transform, c_ima
     else if( dynamic_cast<const c_euclidean_image_transform*>(transform.get()) ) {
       const c_euclidean_image_transform * t = dynamic_cast<const c_euclidean_image_transform*>(transform.get());
       if( t->fix_scale() ) {
-        opts.motionType = IMAGE_MOTION_EUCLIDEAN;
+        opts.motionType = IMAGE_MOTION_ROTATION_AND_TRANSLATION;
+      }
+      else if( t->fix_rotation() ) {
+        opts.motionType = IMAGE_MOTION_SCALE_AND_TRANSLATION;
       }
       else {
-        opts.motionType = IMAGE_MOTION_SCALED_EUCLIDEAN;
+        opts.motionType = IMAGE_MOTION_TOTAL_EUCLIDEAN;
       }
     }
     else if( dynamic_cast<const c_affine_image_transform*>(transform.get()) ) {

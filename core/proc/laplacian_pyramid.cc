@@ -87,13 +87,13 @@ void build_laplacian_pyramid(cv::InputArray input_image, cv::InputArray input_ma
     return ;
   }
 
-  cv::Mat mask;
-  cv::compare(input_mask, 255, mask, cv::CMP_LT);
-  lp.back().setTo(0, mask);
+  cv::Mat m, sm;
+  cv::compare(input_mask, 255, m, cv::CMP_LT);
 
-  for (int lvl = 1, n = lp.size() - 1; ; ++lvl ) {
-    cv::resize(mask, mask, lp[lvl].size(), 0, 0, cv::INTER_NEAREST);
-    lp[lvl].setTo(0, mask);
+  lp.front().setTo(0, m);
+  for (int lvl = 1, n = lp.size() - 1; lvl < n; ++lvl ) {
+    cv::resize(m, sm, lp[lvl].size(), 0, 0, cv::INTER_NEAREST);
+    lp[lvl].setTo(0, sm);
   }
 }
 

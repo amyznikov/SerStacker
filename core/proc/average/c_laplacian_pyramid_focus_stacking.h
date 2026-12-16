@@ -40,17 +40,6 @@ static inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_cont
   ctlbind(ctls, "ksigma:",  ctx(&S::ksigma), "");
   ctlbind(ctls, "inpaint mask:",  ctx(&S::inpaint_mask_holes), "");
   ctlbind(ctls, "avgchannels:",  ctx(&S::avgchannels), "");
-
-  ctlbind_expandable_group(ctls, "Tracking mode options...", [&, ctx = CTL_CONTEXT(ctx, trackingMode)]() {
-    ctlbind(ctls, "Canvas Size:",  CTL_CONTEXT(ctx, canvasSize),
-        "Specify unscaled canvas (accumulator) size in pixels");
-  });
-
-  ctlbind_expandable_group(ctls, "Mosaic mode options...", [&, ctx = CTL_CONTEXT(ctx, mosaicMode)]() {
-    ctlbind(ctls, "Canvas Size:",  CTL_CONTEXT(ctx, canvasSize),
-        "Specify unscaled canvas (accumulator) size in pixels");
-  });
-
 }
 
 bool serialize_laplacian_pyramid_focus_stacking_options(c_config_setting section, bool save,

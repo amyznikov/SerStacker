@@ -123,72 +123,127 @@ bool estimate_translation(c_image_transform * transform,
   return true;
 }
 
-bool estimate_total_euclidean_transform(c_euclidean_image_transform * transform,
+bool estimate_translation_and_scale(c_euclidean_image_transform * transform,
     const std::vector<cv::Point2f> & matched_current_positions,
     const std::vector<cv::Point2f> & matched_reference_positions,
     const c_estimate_image_transform_options & opts)
 {
-  if( matched_current_positions.size() < 2 ) {
-    CF_ERROR("Not enough key point matches: %zu", matched_current_positions.size());
+  const int npts = int(matched_current_positions.size());
+  if ( npts < 2 ) {
+    CF_ERROR("ERROR: At least 2 points required. Given: %d", npts);
     return false;
   }
 
   const cv::Vec2f Cr = transform->Cr();
   const cv::Vec2f Cc = transform->Cc();
+  const float angle = transform->rotation();
+  const float ca = std::cos(angle);
+  const float sa = std::sin(angle);
 
-  const cv::Mat affine_matrix =
-      cv::estimateAffinePartial2D(matched_reference_positions, matched_current_positions,
-          cv::noArray(),
-          opts.scaled_euclidean.method,
-          opts.scaled_euclidean.ransacReprojThreshold,
-          opts.scaled_euclidean.maxIters,
-          opts.scaled_euclidean.confidence,
-          opts.scaled_euclidean.refineIters);
-
-  if( affine_matrix.empty() ) {
-    CF_ERROR("estimateAffinePartial2D() fails");
-    return false;
+  // Rotate local reference points once: q_k = R(angle) * (r_k - Cr)
+  std::vector<cv::Vec2f> qpts(npts);
+  for ( int k = 0; k < npts; ++k ) {
+    const float rx = matched_reference_positions[k].x - Cr[0];
+    const float ry = matched_reference_positions[k].y - Cr[1];
+    qpts[k] = cv::Vec2f(ca * rx - sa * ry, sa * rx + ca * ry);
   }
 
-  // a:
-  // [ ca * s   -sa * s  tx ]
-  // [ sa * s    ca * s  ty ]
+  std::vector<cv::Point2f> remapped_positions;
+  std::vector<uint8_t> inliers(npts, uint8_t(1));
+  std::vector<float> residuals(npts, 0.0f);
 
-  const cv::Matx23f a = affine_matrix;
-  const float scale = std::sqrt(a(0, 0) * a(0, 0) + a(0, 1) * a(0, 1));
-  const float angle = std::atan2(a(1, 0), a(0, 0));
-  const cv::Matx22f R(a(0, 0), a(0, 1), a(1, 0), a(1, 1));
-  const cv::Vec2f T = cv::Vec2f(a(0, 2), a(1, 2)) + R * Cr - Cc;
+  const int max_iterations = std::max(1, opts.scale_and_translation.max_iterations);
+  const float rmse_threshold = float(opts.scale_and_translation.rmse_threshold);
 
-  CF_DEBUG("\n"
-      "angle = %+g deg scale=%g\n"
-      "R: {\n"
-        "%+g %+g \n"
-        "%+g %+g \n"
-      "}\n"
-      "T: {%+g %+g}"
-      "\n",
-      angle * 180 / CV_PI, scale,
-      R(0, 0), R(0, 1),
-      R(1, 0), R(1, 1),
-      T(0), T(1));
+  for ( int iteration = 0; iteration < max_iterations; ++iteration ) {
 
+    cv::Vec2f qsum(0.0f, 0.0f);
+    cv::Vec2f csum(0.0f, 0.0f);
+    int num_inliers = 0;
 
-  transform->set_translation(T);
-  transform->set_rotation(angle);
-  transform->set_scale(scale);
+    for ( int k = 0; k < npts; ++k ) {
+      if ( inliers[k] ) {
+        qsum += qpts[k];
+        csum += cv::Vec2f(matched_current_positions[k].x, matched_current_positions[k].y) - Cc;
+        ++num_inliers;
+      }
+    }
+
+    if ( num_inliers < 2 ) {
+      CF_ERROR("ERROR: Not enough number of inliers: %d", num_inliers);
+      return false;
+    }
+
+    const cv::Vec2f qmean = qsum / float(num_inliers);
+    const cv::Vec2f cmean = csum / float(num_inliers);
+
+    double num = 0.0;
+    double den = 0.0;
+    double cloud_scale = 0.0;
+
+    for ( int k = 0; k < npts; ++k ) {
+      if ( inliers[k] ) {
+        const cv::Vec2f dq = qpts[k] - qmean;
+        const cv::Vec2f dc = cv::Vec2f(matched_current_positions[k].x, matched_current_positions[k].y) - Cc - cmean;
+        const double dq2 = double(dq[0]) * dq[0] + double(dq[1]) * dq[1];
+        const double dc2 = double(dc[0]) * dc[0] + double(dc[1]) * dc[1];
+        num += double(dc[0]) * dq[0] + double(dc[1]) * dq[1];
+        den += dq2;
+        cloud_scale += dq2 + dc2;
+      }
+    }
+
+    if ( den <= 1e-12 || num <= 1e-12 ) {
+      CF_ERROR("ERROR: Degenerate point configuration (den=%g num=%g)", den, num);
+      return false;
+    }
+
+    cloud_scale /= (2.0 * num_inliers);
+
+    const float scale = float(num / den);
+    const cv::Vec2f T = cmean - scale * qmean;
+
+    transform->set_scale(scale);
+    transform->set_translation(T);
+
+    transform->remap(matched_reference_positions, remapped_positions);
+
+    float rmse = 0.0f;
+    for ( int k = 0; k < npts; ++k ) {
+      if ( inliers[k] ) {
+        const cv::Point2f & cp = matched_current_positions[k];
+        const cv::Point2f & rrp = remapped_positions[k];
+        const float dx = cp.x - rrp.x;
+        const float dy = cp.y - rrp.y;
+        const float r2 = dx * dx + dy * dy;
+        residuals[k] = r2;
+        rmse += r2;
+      }
+    }
+
+    rmse /= float(num_inliers);
+
+    if ( cloud_scale > 0.0 && (rmse / cloud_scale) < rmse_threshold ) {
+      break;
+    }
+
+    int num_outliers = 0;
+    const float max_allowed_residual = 8.0f * rmse;
+    for ( int k = 0; k < npts; ++k ) {
+      if ( inliers[k] && residuals[k] > max_allowed_residual ) {
+        inliers[k] = 0;
+        ++num_outliers;
+      }
+    }
+
+    if ( num_outliers < 1 ) {
+      break;
+    }
+  }
+
   return true;
 }
 
-//#include <core/io/c_stdio_file.h>
-//
-//static bool _dump_transfrom_estimation = false;
-//void set_dump_transfrom_estimation(bool v)
-//{
-//  _dump_transfrom_estimation = v;
-//}
-
-//
 // Find optimal rotation and translation between corresponding 3D points.
 // Uses Kabsch analytical algorithm without SVD.
 // <http://nghiaho.com/?page_id=671>
@@ -212,7 +267,7 @@ bool estimate_translation_and_rotation(c_euclidean_image_transform * transform,
   std::vector<uint8_t> inliers(npts, uint8_t(1));
   std::vector<float> residuals(npts, 0.0f);
 
-  for ( int iteration = 0; iteration < opts.euclidean.max_iterations; ++iteration ) {
+  for ( int iteration = 0; iteration < opts.rotation_and_translation.max_iterations; ++iteration ) {
 
     cv::Vec2f rsum(0.0f, 0.0f), csum(0.0f, 0.0f);
     int num_inliers = 0;
@@ -267,18 +322,8 @@ bool estimate_translation_and_rotation(c_euclidean_image_transform * transform,
     transform->set_rotation(angle);
     transform->set_translation(Translation);
 
-//    c_stdio_file fp;
-//    if ( _dump_transfrom_estimation ) {
-//      if ( !fp.open(ssprintf("/home/projects/temp/TE/TE.%03d.txt", iteration), "w") ) {
-//        CF_ERROR("Can not create '%s': %s", fp.cfilename(), strerror(errno));
-//      }
-//      else {
-//        fprintf(fp, "k\tRx\tRy\tCx\tCy\t\tRRx\tRRy\tdx\tdy\tresidual\n");
-//      }
-//    }
-
-
     transform->remap(matched_reference_positions, remaped_positions);
+
     float rmse = 0.0f;
     for ( int k = 0; k < npts; ++k ) {
       if ( inliers[k] ) {
@@ -290,33 +335,12 @@ bool estimate_translation_and_rotation(c_euclidean_image_transform * transform,
         const float residual = dx * dx + dy * dy;
         rmse += residual;
         residuals[k] = residual;
-
-//        if ( fp ) {
-//          fprintf(fp, "%4d"
-//              "\t%+9.3f\t%+9.3f"
-//              "\t%+9.3f\t%+9.3f"
-//              "\t%+9.3f\t%+9.3f"
-//              "\t%+9.3f\t%+9.3f"
-//              "\t%+9.3f"
-//              "\n",
-//              k,
-//              rp.x, rp.y,
-//              cp.x, cp.y,
-//              rrp.x, rrp.y,
-//              dx, dy,
-//              std::sqrt(residual)
-//              );
-//        }
       }
     }
 
-//    if ( fp ) {
-//      fp.close();
-//    }
-
     rmse /= num_inliers;
 
-    const float rmse_threshold = opts.euclidean.rmse_threshold;
+    const float rmse_threshold = opts.rotation_and_translation.rmse_threshold;
     if ( (rmse / cloud_scale) < rmse_threshold ) {
       break;
     }
@@ -330,15 +354,68 @@ bool estimate_translation_and_rotation(c_euclidean_image_transform * transform,
       }
     }
 
-    //  CF_DEBUG("angle=%g deg Tx=%g Ty=%g rmse=%g sqrt(rmse)=%g num_inliers=%d/%d",
-    //    angle * 180 / CV_PI, Translation(0), Translation(1), rmse, std::sqrt(rmse),
-    //    num_inliers, npts);
-
     if ( num_outliers < 1 ) {
       break;
     }
   }
 
+  return true;
+}
+
+bool estimate_total_euclidean_transform(c_euclidean_image_transform * transform,
+    const std::vector<cv::Point2f> & matched_current_positions,
+    const std::vector<cv::Point2f> & matched_reference_positions,
+    const c_estimate_image_transform_options & opts)
+{
+  if( matched_current_positions.size() < 2 ) {
+    CF_ERROR("Not enough key point matches: %zu", matched_current_positions.size());
+    return false;
+  }
+
+  const cv::Vec2f Cr = transform->Cr();
+  const cv::Vec2f Cc = transform->Cc();
+
+  const cv::Mat affine_matrix =
+      cv::estimateAffinePartial2D(matched_reference_positions, matched_current_positions,
+          cv::noArray(),
+          opts.total_euclidean.method,
+          opts.total_euclidean.ransacReprojThreshold,
+          opts.total_euclidean.maxIters,
+          opts.total_euclidean.confidence,
+          opts.total_euclidean.refineIters);
+
+  if( affine_matrix.empty() ) {
+    CF_ERROR("estimateAffinePartial2D() fails");
+    return false;
+  }
+
+  // a:
+  // [ ca * s   -sa * s  tx ]
+  // [ sa * s    ca * s  ty ]
+
+  const cv::Matx23f a = affine_matrix;
+  const float scale = std::sqrt(a(0, 0) * a(0, 0) + a(0, 1) * a(0, 1));
+  const float angle = std::atan2(a(1, 0), a(0, 0));
+  const cv::Matx22f R(a(0, 0), a(0, 1), a(1, 0), a(1, 1));
+  const cv::Vec2f T = cv::Vec2f(a(0, 2), a(1, 2)) + R * Cr - Cc;
+
+  CF_DEBUG("\n"
+      "angle = %+g deg scale=%g\n"
+      "R: {\n"
+        "%+g %+g \n"
+        "%+g %+g \n"
+      "}\n"
+      "T: {%+g %+g}"
+      "\n",
+      angle * 180 / CV_PI, scale,
+      R(0, 0), R(0, 1),
+      R(1, 0), R(1, 1),
+      T(0), T(1));
+
+
+  transform->set_translation(T);
+  transform->set_rotation(angle);
+  transform->set_scale(scale);
   return true;
 }
 
@@ -369,25 +446,25 @@ bool estimate_euclidean_transform(c_euclidean_image_transform * transform,
         opts);
   }
 
-  const bool estimate_translation_rotation_and_scale =
-      !transform->fix_translation() && !transform->fix_rotation() && !transform->fix_scale();
+  const bool estimate_translation_and_scale_only =
+      !transform->fix_translation() && transform->fix_rotation() && !transform->fix_scale();
 
-  if( true || estimate_translation_rotation_and_scale ) {
-
-    return estimate_total_euclidean_transform(transform,
+  if ( estimate_translation_and_scale_only ) {
+    return estimate_translation_and_scale(transform,
         matched_current_positions,
         matched_reference_positions,
         opts);
   }
 
+  const bool estimate_total_transfrom =
+      !transform->fix_translation() && !transform->fix_rotation() && !transform->fix_scale();
 
-  CF_ERROR("APP BUG: Some constraints are not yet coded");
+  if( estimate_total_transfrom ) {
 
-  const bool estimate_translation_and_scale =
-      !transform->fix_translation() && transform->fix_rotation() && !transform->fix_scale();
-
-  if (estimate_translation_and_scale) {
-    return false;
+    return estimate_total_euclidean_transform(transform,
+        matched_current_positions,
+        matched_reference_positions,
+        opts);
   }
 
   return false;
@@ -960,17 +1037,22 @@ bool serialize_image_transform_estimation_options(c_config_setting settings, boo
     SERIALIZE_OPTION(group, save, opts.translation, max_iterations);
   }
 
-  if( auto group = SERIALIZE_GROUP(settings, save, "euclidean") ) {
-    SERIALIZE_OPTION(group, save, opts.euclidean, rmse_threshold);
-    SERIALIZE_OPTION(group, save, opts.euclidean, max_iterations);
+  if( auto group = SERIALIZE_GROUP(settings, save, "rotation_and_translation") ) {
+    SERIALIZE_OPTION(group, save, opts.rotation_and_translation, rmse_threshold);
+    SERIALIZE_OPTION(group, save, opts.rotation_and_translation, max_iterations);
   }
 
-  if( auto group = SERIALIZE_GROUP(settings, save, "scaled_euclidean") ) {
-    SERIALIZE_OPTION(group, save, opts.scaled_euclidean, ransacReprojThreshold);
-    SERIALIZE_OPTION(group, save, opts.scaled_euclidean, confidence);
-    SERIALIZE_OPTION(group, save, opts.scaled_euclidean, method);
-    SERIALIZE_OPTION(group, save, opts.scaled_euclidean, maxIters);
-    SERIALIZE_OPTION(group, save, opts.scaled_euclidean, refineIters);
+  if( auto group = SERIALIZE_GROUP(settings, save, "scale_and_translation") ) {
+    SERIALIZE_OPTION(group, save, opts.scale_and_translation, rmse_threshold);
+    SERIALIZE_OPTION(group, save, opts.scale_and_translation, max_iterations);
+  }
+
+  if( auto group = SERIALIZE_GROUP(settings, save, "total_euclidean") ) {
+    SERIALIZE_OPTION(group, save, opts.total_euclidean, ransacReprojThreshold);
+    SERIALIZE_OPTION(group, save, opts.total_euclidean, confidence);
+    SERIALIZE_OPTION(group, save, opts.total_euclidean, method);
+    SERIALIZE_OPTION(group, save, opts.total_euclidean, maxIters);
+    SERIALIZE_OPTION(group, save, opts.total_euclidean, refineIters);
   }
 
   if( auto group = SERIALIZE_GROUP(settings, save, "affine") ) {

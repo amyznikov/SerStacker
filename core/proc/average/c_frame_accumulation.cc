@@ -9,6 +9,18 @@
 #include <core/ssprintf.h>
 #include <core/debug.h>
 
+template<>
+const c_enum_member* members_of<FRAME_ACCUMULATION_METHOD>()
+{
+  static const c_enum_member members[] = {
+      { FRAME_ACCUMULATION_CANVAS_DRIZZLE, "CANVAS_DRIZZLE", "" },
+      { FRAME_ACCUMULATION_LAPLACIAN_FOCUS_STACKING, "LAPLACIAN_FOCUS_STACKING", "" },
+      { FRAME_ACCUMULATION_CANVAS_DRIZZLE },
+  };
+  return members;
+}
+
+
 c_frame_accumulation::sptr create_frame_accumulation(const c_frame_accumulation_options & opts)
 {
   switch (opts.method)

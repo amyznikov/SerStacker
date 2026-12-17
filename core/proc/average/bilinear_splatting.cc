@@ -817,134 +817,8 @@ bool bilinear_splatting_accumulate(cv::InputArray src, cv::InputArray weights,
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////
 
-#if 0
-template<class _Tp, class _Tpm>
-static bool _splatting_compute_core(cv::InputArray _acc, cv::InputArray _cntr,
-    cv::OutputArray avg, cv::OutputArray mask, float scale)
-{
-  constexpr bool need_avg = !std::is_void_v<_Tp>;
-  constexpr bool need_mask = !std::is_void_v<_Tpm>;
-  constexpr float eps = 1e-5f;
-
-  static_assert(!need_mask || std::is_same_v<_Tpm, uint8_t> || std::is_same_v<_Tpm, float>,
-      "Unsupported mask type: only uint8_t and float are supported");
-
-  if constexpr ( !need_avg && !need_mask ) {
-    return true;
-  }
-
-  const cv::Mat acc = _acc.getMat();
-  const cv::Mat cntr = _cntr.getMat();
-
-  const cv::Size size = acc.size();
-  const int acc_channels = acc.channels();
-  const int cntr_channels = cntr.channels();
-
-  cv::Mat dst_avg;
-  if constexpr ( need_avg ) {
-    avg.create(size, CV_MAKETYPE(cv::DataType<_Tp>::depth, acc_channels));
-    dst_avg = avg.getMatRef();
-  }
-
-  cv::Mat dst_mask;
-  if constexpr ( need_mask ) {
-    mask.create(size, CV_MAKETYPE(cv::DataType<_Tpm>::depth, 1));
-    dst_mask = mask.getMatRef();
-  }
-
-  const uint8_t * const acc_base = acc.ptr();
-  const size_t acc_stride = acc.step;
-  const uint8_t * const cntr_base = cntr.ptr();
-  const size_t cntr_stride = cntr.step;
-
-  uint8_t * const avg_base = need_avg ? dst_avg.ptr() : nullptr;
-  const size_t avg_stride = need_avg ? dst_avg.step : 0;
-  uint8_t * const msk_base = need_mask ? dst_mask.ptr() : nullptr;
-  const size_t msk_stride = need_mask ? dst_mask.step : 0;
-
-  parallel_for(0, size.height, [=](const auto & range) {
-    for ( int y = rbegin(range); y < rend(range); ++y ) {
-
-      const float * __restrict cntrp = (const float *)(cntr_base + y * cntr_stride);
-      const float * __restrict accp = (const float *)(acc_base + y * acc_stride);
-      _Tp * __restrict avgp = need_avg ? (_Tp *)(avg_base + y * avg_stride) : nullptr;
-      _Tpm * __restrict mskp = need_mask ? (_Tpm *)(msk_base + y * msk_stride) : nullptr;
-
-      if constexpr ( need_avg ) {
-        if ( acc_channels == cntr_channels ) {
-          const int xmax = size.width * acc_channels;
-          for ( int x = 0; x < xmax; ++x ) {
-            const float w = cntrp[x];
-            avgp[x] = cv::saturate_cast<_Tp>(w > eps ? accp[x] * scale / w : 0.f);
-          }
-        }
-        else {
-          const int xmax = size.width;
-          for ( int x = 0; x < xmax; ++x, accp += acc_channels, avgp += acc_channels ) {
-            const float w = cntrp[x];
-            for ( int c = 0; c < acc_channels; ++c ) {
-              avgp[c] = cv::saturate_cast<_Tp>(w > eps ? accp[c] * scale / w : 0.f);
-            }
-          }
-        }
-      }
-
-      if constexpr ( need_mask ) {
-        const int xmax = size.width;
-        if ( cntr_channels == 1 ) {
-          for ( int x = 0; x < xmax; ++x ) {
-            if constexpr ( std::is_same_v<_Tpm, uint8_t> ) {
-              mskp[x] = cntrp[x] > 0 ? 255 : 0;
-            }
-            else {
-              mskp[x] = cntrp[x];
-            }
-          }
-        }
-        else {
-          for ( int x = 0; x < xmax; ++x, cntrp += cntr_channels ) {
-            float w = cntrp[0];
-            for ( int c = 1; c < cntr_channels; ++c ) {
-              w = std::max(w, cntrp[c]);
-            }
-            if constexpr ( std::is_same_v<_Tpm, uint8_t> ) {
-              mskp[x] = w > 0 ? 255 : 0;
-            }
-            else {
-              mskp[x] = w;
-            }
-          }
-        }
-      }
-    }
-  });
-
-  return true;
-}
-
 template<class _Tp>
-static bool _splatting_dispatch_mask(cv::InputArray acc, cv::InputArray cntr,
-    cv::OutputArray avg, cv::OutputArray mask, float scale, int mdepth)
-{
-  if( !mask.needed() ) {
-    if constexpr ( !std::is_void_v<_Tp> ) {
-      return _splatting_compute_core<_Tp, void>(acc, cntr, avg, mask, scale);
-    }
-    return true;
-  }
-  switch (mdepth) {
-    case CV_8U : return _splatting_compute_core<_Tp, uint8_t>(acc, cntr, avg, mask, scale);
-    case CV_32F: return _splatting_compute_core<_Tp, float>(acc, cntr, avg, mask, scale);
-    default:
-      CF_ERROR("Invalid mask depth=%d in rgb_drizzle_compute (expected CV_8U or CV_32F)", mdepth);
-  }
-  return false;
-}
-
-#else
-template<class _Tp>
-static ALWAYS_INLINE
-_Tp fast_saturate_cast(float v)
+static ALWAYS_INLINE _Tp fast_saturate_cast(float v)
 {
   if constexpr ( std::is_same_v<_Tp, float> ) {
     return v;
@@ -1137,8 +1011,6 @@ static bool _splatting_dispatch_mask(cv::InputArray acc, cv::InputArray cntr,
   }
   return false;
 }
-
-#endif
 
 bool bilinear_splatting_compute(cv::InputArray _acc, cv::InputArray _cntr,
     cv::OutputArray avg, cv::OutputArray mask,

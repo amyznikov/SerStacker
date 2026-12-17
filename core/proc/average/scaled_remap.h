@@ -124,7 +124,7 @@ inline cv::Size unscale_size(const cv::Size & size, DRIZZLE_SCALE scale)
 }
 
 /**
-* Scaling via upscaleRemap or cv::resize + cv::remap
+* Scaling via upscaleRemap() + cv::remap()
 * for an image and optional weights/validity mask.
 *
 * @param src              Source frame.
@@ -148,5 +148,16 @@ bool scaled_remap(cv::InputArray src,
     cv::OutputArray remapped_src,
     cv::OutputArray remapped_weights,
     cv::Mat2f & scratch_rmap);
+
+bool scaled_remap(cv::InputArray src,
+    cv::InputArray weights,
+    cv::InputArray rmap,
+    DRIZZLE_SCALE scale,
+    int interpolation,
+    const cv::Rect & validROI,
+    cv::OutputArray remapped_src,
+    cv::OutputArray remapped_weights,
+    cv::Mat2f & scratch_rmap,
+    const cv::Mat2f uv[/*src.channes()*/]);
 
 #endif /* __scaled_remap_h__ */

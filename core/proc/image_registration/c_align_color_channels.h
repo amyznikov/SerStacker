@@ -21,17 +21,8 @@ struct c_align_color_channels_options
   IMAGE_MOTION_TYPE motion_type = IMAGE_MOTION_TRANSLATION;
   enum ECC_BORDER_MODE border_mode = ECC_BORDER_REPLICATE;
   cv::Scalar border_value = cv::Scalar();
- // int max_level = 2;
   int normalization_level = 3;
   c_ecch_options ecch;
-  //  ECC_ALIGN_METHOD method = ECC_ALIGN_INVERSE_COMPOSITIONAL_LM;
-  //  enum ECC_INTERPOLATION_METHOD interpolation = ECC_INTER_LINEAR;
-  //  double smooth_sigma = 0;
-  //  double xtol = 0.1;
-  //  double ftol = 0.1;
-  //  double gtol = 0.1;
-  //  double update_step_scale = 1.25;
-  //  int max_iterations = 30;
 };
 
 
@@ -48,18 +39,6 @@ inline bool load_settings(c_config_setting section, c_align_color_channels_optio
 {
   return serialize_align_color_channels_options(section, false, *opts);
 }
-
-//template<class RootObjectType>
-//inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_context<RootObjectType, c_align_color_channels_options> & ctx)
-//{
-//  using S = c_align_color_channels_options;
-//  ctlbind(ctls, "motion_type", ctx(&S::motion_type), "");
-//  ctlbind(ctls, "border_mode", ctx(&S::border_mode), "");
-//  ctlbind(ctls, "border_value", ctx(&S::border_value), "");
-//  ctlbind(ctls, "normalization_level", ctx(&S::normalization_level), "");
-//  ctlbind(ctls, ctx(&S::ecch));
-//}
-
 
 /**
  *  Use of ECCH for color channels alignment in multi-channel images

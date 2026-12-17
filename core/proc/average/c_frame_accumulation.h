@@ -63,6 +63,7 @@ public:
   typedef std::shared_ptr<this_class> sptr;
 
   virtual ~c_frame_accumulation() = default;
+
   virtual bool istracking() const = 0;
   virtual DRIZZLE_METHOD method() const = 0;
   virtual void set_colorid(COLORID colorid) = 0;

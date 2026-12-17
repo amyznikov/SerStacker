@@ -14,5 +14,7 @@
 bool upscaleRemap(cv::InputArray _srcmap, cv::OutputArray _dstmap,
     const cv::Size & dstSize);
 
+bool upscaleRemap(cv::InputArray _srcmap, cv::InputArray _uvmap,
+    cv::OutputArray _dstmap, const cv::Size & dstSize);
 
 #endif /* __upscale_remap_h__ */

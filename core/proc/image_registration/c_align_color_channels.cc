@@ -339,18 +339,9 @@ bool serialize_align_color_channels_options(c_config_setting section, bool save,
   SERIALIZE_OPTION(section, save, opts, motion_type);
   SERIALIZE_OPTION(section, save, opts, border_mode);
   SERIALIZE_OPTION(section, save, opts, border_value);
-  //SERIALIZE_OPTION(section, save, opts, max_level);
   SERIALIZE_OPTION(section, save, opts, normalization_level);
   if ( auto grp = SERIALIZE_GROUP(section, save, "ecch") ) {
     serialize_ecch_options(grp, save, opts.ecch);
   }
-
-//
-//  SERIALIZE_OPTION(section, save, opts, method);
-//  SERIALIZE_OPTION(section, save, opts, interpolation);
-//  SERIALIZE_OPTION(section, save, opts, smooth_sigma);
-//  SERIALIZE_OPTION(section, save, opts, eps);
-//  SERIALIZE_OPTION(section, save, opts, max_iterations);
-//  SERIALIZE_OPTION(section, save, opts, update_step_scale);
   return true;
 }

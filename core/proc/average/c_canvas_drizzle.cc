@@ -471,7 +471,6 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
       break;
     }
     case DRIZZLE_CFA: {
-      CF_DEBUG("CFA: cauv=%p", cauv);
       if( !cfa_drizzle_accumulate(src, weights, _acc, _cntr, rmap, _cfa_lut, dropSize, accScale, accTopLeft, cauv) ) {
         CF_ERROR("cfa_drizzle_accumulate() fails");
         return false;
@@ -485,8 +484,6 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
     case DRIZZLE_INTERPOLATE_LANCZOS4:
     case DRIZZLE_INTERPOLATE_NEAREST:
       if ( !accDstROI.empty() ) {
-
-        CF_DEBUG("INTERPOLATE: cauv=%p", cauv);
 
         const cv::Rect remappedValidROI(accDstROI.x - accTopLeft.x, accDstROI.y - accTopLeft.y,
             accDstROI.width, accDstROI.height);

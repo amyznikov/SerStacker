@@ -124,8 +124,6 @@ void accumulate_pixel(float px, float py, const float jac_det,
 {
   constexpr bool has_input_weights = !std::is_void_v<_Tpw>;
 
-  //  const int sx0 = (int) std::floor(px);
-  //  const int sy0 = (int) std::floor(py);
   const int sx0 = cvFloor(px);
   const int sy0 = cvFloor(py);
   const int sx1 = sx0 + 1;
@@ -340,6 +338,80 @@ void accumulate_pixel(float px, float py, const float jac_det,
     }
   }
 }
+
+static ALWAYS_INLINE
+cv::Vec2f compute_p(const int lx, const int gxmax,
+    const int * const __restrict xtab_x0,
+    const float * const __restrict xtab_wx0,
+    const float * const __restrict xtab_wx1,
+    const float * const __restrict xtab_wx2,
+    const cv::Vec2f * __restrict rmp0,
+    const cv::Vec2f * __restrict rmp1,
+    const cv::Vec2f * __restrict rmp2,
+    const float wy0,
+    const float wy1,
+    const float wy2)
+{
+  const int tx0 = xtab_x0[lx];
+  const float twx0 = xtab_wx0[lx];
+  const float twx1 = xtab_wx1[lx];
+  const float twx2 = xtab_wx2[lx];
+
+  const int x0 = std::max(0, std::min(tx0, gxmax));
+  const int x1 = std::max(0, std::min(tx0 + 1, gxmax));
+  const int x2 = std::max(0, std::min(tx0 + 2, gxmax));
+
+  const cv::Vec2f q0 = rmp0[x0] * twx0 + rmp0[x1] * twx1 + rmp0[x2] * twx2;
+  const cv::Vec2f q1 = rmp1[x0] * twx0 + rmp1[x1] * twx1 + rmp1[x2] * twx2;
+  const cv::Vec2f q2 = rmp2[x0] * twx0 + rmp2[x1] * twx1 + rmp2[x2] * twx2;
+  return q0 * wy0 + q1 * wy1 + q2 * wy2;
+}
+
+
+static ALWAYS_INLINE
+void eval_bspline_row_center(int xbeg, int center_len,
+    const int * const __restrict xtab_x0,
+    const float * const __restrict xtab_wx0,
+    const float * const __restrict xtab_wx1,
+    const float * const __restrict xtab_wx2,
+    const cv::Vec2f * const __restrict rmp0,
+    const cv::Vec2f * const __restrict rmp1,
+    const cv::Vec2f * const __restrict rmp2,
+    float wy0, float wy1, float wy2,
+    float * const __restrict px_buf,
+    float * const __restrict py_buf,
+    float * const __restrict jac_buf)
+{
+  for ( int i = 0; i < center_len; ++i ) {
+    const int lx = xbeg + i;
+    const int tx0 = xtab_x0[lx];
+
+    const cv::Vec2f * const __restrict p0 = rmp0 + tx0;
+    const cv::Vec2f * const __restrict p1 = rmp1 + tx0;
+    const cv::Vec2f * const __restrict p2 = rmp2 + tx0;
+
+    const float twx0 = xtab_wx0[lx];
+    const float twx1 = xtab_wx1[lx];
+    const float twx2 = xtab_wx2[lx];
+
+    // Vertical B-spline contraction for the 3 columns
+    const cv::Vec2f q0 = p0[0] * wy0 + p1[0] * wy1 + p2[0] * wy2;
+    const cv::Vec2f q1 = p0[1] * wy0 + p1[1] * wy1 + p2[1] * wy2;
+    const cv::Vec2f q2 = p0[2] * wy0 + p1[2] * wy1 + p2[2] * wy2;
+
+    // Horizontal contraction for final point p
+    const cv::Vec2f p = q0 * twx0 + q1 * twx1 + q2 * twx2;
+
+    // Analytical derivatives (reusing q0, q2 and row differences)
+    const cv::Vec2f d_gx = q2 - q0;
+    const cv::Vec2f d_gy = (p2[0] - p0[0]) * twx0 + (p2[1] - p0[1]) * twx1 + (p2[2] - p0[2]) * twx2;
+
+    px_buf[i] = p[0];
+    py_buf[i] = p[1];
+    jac_buf[i] = 0.25f * std::abs(d_gx[0] * d_gy[1] - d_gx[1] * d_gy[0]);
+  }
+}
+
 } // namespace
 
 
@@ -350,7 +422,8 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
     cv::InputArray _rmap,
     float drop_size,
     float accScale, // ratio of acc pixel size / src pixel size
-    const cv::Point & accTopLeft)
+    const cv::Point & accTopLeft,
+    const cv::Mat2f cuv[/*src.channels()*/])
 {
   constexpr bool has_weights = !std::is_void_v<_Tpw>;
 
@@ -420,7 +493,6 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
   // Grid size in 1:1 unscaled coordinates (defined by rmap if present, otherwise by src)
   const cv::Mat2f rmap = _rmap.empty() ? cv::Mat2f() : _rmap.getMat();
   const cv::Size gridSize = rmap.empty() ? _src_image.size() : rmap.size();
-  //const cv::Size dstSize((int)std::floor(gridSize.width * accScale + 1e-4f), (int)std::floor(gridSize.height * accScale + 1e-4f));
   const cv::Size dstSize(cvFloor(gridSize.width * accScale + 1e-4f), cvFloor(gridSize.height * accScale + 1e-4f));
   if ( dstSize.width <= 0 || dstSize.height <= 0 ) {
     CF_ERROR("Invalid scaled dstSize (%dx%d)", dstSize.width, dstSize.height);
@@ -483,12 +555,10 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
     const float half_src_step = 0.5f * src_step;
     const float offset_x = 0.5f * src_step - 0.5f;
     const float offset_y = 0.5f * src_step - 0.5f;
+    const int xbeg = x_begin, xend = x_end;
+    const int gxmax = grid_cols - 1, gymax = grid_rows - 1;
     const int cn = src_channels;
     const int cstep = _PerChannelCounter ? src_channels : 1;
-    const int xbeg = x_begin;
-    const int xend = x_end;
-    const int max_gx = grid_cols - 1;
-    const int max_gy = grid_rows - 1;
 
     // Thread-local row buffers for vectorized B-spline evaluation (SoA)
     const int center_len = std::max(0, xend - xbeg);
@@ -518,13 +588,12 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
         }
       }
       else { // Quadratic B-spline interpolation on rmap grid
-        //const int yc = (int)std::floor(rmap_y + 0.5f);
         const int yc = cvFloor(rmap_y + 0.5f);
         const float dy = rmap_y - yc; // [-0.5, 0.5]
 
-        const int y0 = std::max(0, std::min(yc - 1, max_gy));
-        const int y1 = std::max(0, std::min(yc, max_gy));
-        const int y2 = std::max(0, std::min(yc + 1, max_gy));
+        const int y0 = std::max(0, std::min(yc - 1, gymax));
+        const int y1 = std::max(0, std::min(yc, gymax));
+        const int y2 = std::max(0, std::min(yc + 1, gymax));
 
         const cv::Vec2f * __restrict rmp0 = (const cv::Vec2f *)(rmap_base + y0 * rmap_stride);
         const cv::Vec2f * __restrict rmp1 = (const cv::Vec2f *)(rmap_base + y1 * rmap_stride);
@@ -536,19 +605,9 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
 
         // Left edge with bounds checking
         for ( int lx = local_x0; lx < xbeg; ++lx, accp += cn, cntrp += cstep ) {
-          const int tx0 = xtab_x0[lx];
-          const float twx0 = xtab_wx0[lx];
-          const float twx1 = xtab_wx1[lx];
-          const float twx2 = xtab_wx2[lx];
 
-          const int x0 = std::max(0, std::min(tx0, max_gx));
-          const int x1 = std::max(0, std::min(tx0 + 1, max_gx));
-          const int x2 = std::max(0, std::min(tx0 + 2, max_gx));
-
-          const cv::Vec2f v0 = rmp0[x0] * twx0 + rmp0[x1] * twx1 + rmp0[x2] * twx2;
-          const cv::Vec2f v1 = rmp1[x0] * twx0 + rmp1[x1] * twx1 + rmp1[x2] * twx2;
-          const cv::Vec2f v2 = rmp2[x0] * twx0 + rmp2[x1] * twx1 + rmp2[x2] * twx2;
-          const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
+          const cv::Vec2f p = compute_p(lx, gxmax, xtab_x0, xtab_wx0, xtab_wx1, xtab_wx2,
+              rmp0, rmp1, rmp2, wy0, wy1, wy2);
 
           accumulate_pixel<_Tp, _Tpw, _PerChannelCounter, src_channels>(p[0], p[1], 1.f,
               src_cols, src_rows,
@@ -559,33 +618,10 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
         }
 
         // Pass 1 (Central zone): Vectorized B-spline + Jacobian evaluation into L1 buffers
-        for ( int i = 0; i < center_len; ++i ) {
-          const int lx = xbeg + i;
-          const int tx0 = xtab_x0[lx];
-          const float twx0 = xtab_wx0[lx];
-          const float twx1 = xtab_wx1[lx];
-          const float twx2 = xtab_wx2[lx];
-
-          const cv::Vec2f * __restrict p0 = rmp0 + tx0;
-          const cv::Vec2f * __restrict p1 = rmp1 + tx0;
-          const cv::Vec2f * __restrict p2 = rmp2 + tx0;
-
-          // Vertical B-spline contraction for the 3 columns
-          const cv::Vec2f q0 = p0[0] * wy0 + p1[0] * wy1 + p2[0] * wy2;
-          const cv::Vec2f q1 = p0[1] * wy0 + p1[1] * wy1 + p2[1] * wy2;
-          const cv::Vec2f q2 = p0[2] * wy0 + p1[2] * wy1 + p2[2] * wy2;
-
-          // Horizontal contraction for final point p
-          const cv::Vec2f p = q0 * twx0 + q1 * twx1 + q2 * twx2;
-
-          // Analytical derivatives (reusing q0, q2 and row differences)
-          const cv::Vec2f d_gx = q2 - q0;
-          const cv::Vec2f d_gy = (p2[0] - p0[0]) * twx0 + (p2[1] - p0[1]) * twx1 + (p2[2] - p0[2]) * twx2;
-
-          px_buf[i] = p[0];
-          py_buf[i] = p[1];
-          jac_buf[i] = 0.25f * std::abs(d_gx[0] * d_gy[1] - d_gx[1] * d_gy[0]);
-        }
+        eval_bspline_row_center(xbeg, center_len,
+            xtab_x0, xtab_wx0, xtab_wx1, xtab_wx2,
+            rmp0, rmp1, rmp2, wy0, wy1, wy2,
+            px_buf, py_buf, jac_buf);
 
         // Pass 2 (Central zone): Pixel accumulation from L1 buffers
         for ( int i = 0; i < center_len; ++i, accp += cn, cntrp += cstep ) {
@@ -600,19 +636,9 @@ static bool _rgb_drizzle_core(cv::InputArray _src_image, cv::InputArray weights,
 
         // Right edge with bounds checking
         for ( int lx = xend; lx < local_x1; ++lx, accp += cn, cntrp += cstep ) {
-          const int tx0 = xtab_x0[lx];
-          const float twx0 = xtab_wx0[lx];
-          const float twx1 = xtab_wx1[lx];
-          const float twx2 = xtab_wx2[lx];
 
-          const int x0 = std::max(0, std::min(tx0, max_gx));
-          const int x1 = std::max(0, std::min(tx0 + 1, max_gx));
-          const int x2 = std::max(0, std::min(tx0 + 2, max_gx));
-
-          const cv::Vec2f v0 = rmp0[x0] * twx0 + rmp0[x1] * twx1 + rmp0[x2] * twx2;
-          const cv::Vec2f v1 = rmp1[x0] * twx0 + rmp1[x1] * twx1 + rmp1[x2] * twx2;
-          const cv::Vec2f v2 = rmp2[x0] * twx0 + rmp2[x1] * twx1 + rmp2[x2] * twx2;
-          const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
+          const cv::Vec2f p = compute_p(lx, gxmax, xtab_x0, xtab_wx0, xtab_wx1, xtab_wx2,
+              rmp0, rmp1, rmp2, wy0, wy1, wy2);
 
           accumulate_pixel<_Tp, _Tpw, _PerChannelCounter, src_channels>(p[0], p[1], 1.f,
               src_cols, src_rows,
@@ -636,13 +662,14 @@ static bool _rgb_drizzle_core_dispatch_channels(cv::InputArray src, cv::InputArr
     cv::InputArray rmap,
     float dropSize,
     float accScale, // ratio of acc pixel size / src pixel size
-    const cv::Point & accTopLeft)
+    const cv::Point & accTopLeft,
+    const cv::Mat2f cuv[/*src.channels()*/])
 {
   switch (src.channels()) {
-    case 1: return _rgb_drizzle_core<_Tp, _Tpw, false, 1>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
-    case 2: return _rgb_drizzle_core<_Tp, _Tpw, _PerChannelCounter, 2>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
-    case 3: return _rgb_drizzle_core<_Tp, _Tpw, _PerChannelCounter, 3>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
-    case 4: return _rgb_drizzle_core<_Tp, _Tpw, _PerChannelCounter, 4>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
+    case 1: return _rgb_drizzle_core<_Tp, _Tpw, false, 1>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft, cuv);
+    case 2: return _rgb_drizzle_core<_Tp, _Tpw, _PerChannelCounter, 2>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft, cuv);
+    case 3: return _rgb_drizzle_core<_Tp, _Tpw, _PerChannelCounter, 3>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft, cuv);
+    case 4: return _rgb_drizzle_core<_Tp, _Tpw, _PerChannelCounter, 4>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft, cuv);
   }
 
   return false;
@@ -654,17 +681,18 @@ static bool _rgb_drizzle_dispatch_weights(cv::InputArray src, cv::InputArray wei
     cv::InputArray rmap,
     float dropSize,
     float accScale, // ratio of acc pixel size / src pixel size
-    const cv::Point & accTopLeft)
+    const cv::Point & accTopLeft,
+    const cv::Mat2f cuv[/*src.channels()*/])
 {
   const int src_channels = src.channels();
   const int cntr_channels = cntr.channels();
 
   if( weights.empty() ) {
     if( cntr_channels == 1 ) {
-      return _rgb_drizzle_core_dispatch_channels<_Tp, void, false>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
+      return _rgb_drizzle_core_dispatch_channels<_Tp, void, false>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft, cuv);
     }
     if( cntr_channels == src_channels ) {
-      return _rgb_drizzle_core_dispatch_channels<_Tp, void, true>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
+      return _rgb_drizzle_core_dispatch_channels<_Tp, void, true>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft, cuv);
     }
     CF_ERROR("Bad cntr channels: %d. Must be 1 or src_channels=%d", cntr_channels, src_channels);
     return false;
@@ -674,9 +702,9 @@ static bool _rgb_drizzle_dispatch_weights(cv::InputArray src, cv::InputArray wei
   if( wmap_channels == 1 && cntr_channels == 1 ) {
     switch (weights.type()) {
       case CV_8UC1:
-        return _rgb_drizzle_core_dispatch_channels<_Tp, uint8_t, false>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
+        return _rgb_drizzle_core_dispatch_channels<_Tp, uint8_t, false>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft, cuv);
       case CV_32FC1:
-        return _rgb_drizzle_core_dispatch_channels<_Tp, float, false>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
+        return _rgb_drizzle_core_dispatch_channels<_Tp, float, false>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft, cuv);
       default:
         break;
     }
@@ -684,9 +712,9 @@ static bool _rgb_drizzle_dispatch_weights(cv::InputArray src, cv::InputArray wei
   else if( wmap_channels == src_channels && cntr_channels == src_channels ) {
     switch (weights.depth()) {
       case CV_8U:
-        return _rgb_drizzle_core_dispatch_channels<_Tp, uint8_t, true>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
+        return _rgb_drizzle_core_dispatch_channels<_Tp, uint8_t, true>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft, cuv);
       case CV_32F:
-        return _rgb_drizzle_core_dispatch_channels<_Tp, float, true>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft);
+        return _rgb_drizzle_core_dispatch_channels<_Tp, float, true>(src, weights, acc, cntr, rmap, dropSize, accScale, accTopLeft, cuv);
       default:
         break;
     }
@@ -705,7 +733,8 @@ bool rgb_drizzle_accumulate(cv::InputArray src, cv::InputArray weights,
     cv::InputArray rmap,
     double dropSize,
     double accScale, // ratio of accumulator pixel size / src pixel size
-    const cv::Point & accTopLeft)
+    const cv::Point & accTopLeft,
+    const cv::Mat2f cuv[/*src.channels()*/])
 {
   INSTRUMENT_REGION("");
   if( src.empty() || src.channels() != acc.channels() ) {
@@ -729,7 +758,8 @@ bool rgb_drizzle_accumulate(cv::InputArray src, cv::InputArray weights,
   }
 
   CV_DISPATCH(src.depth(), _rgb_drizzle_dispatch_weights,
-      src, weights, acc, cntr, rmap, float(dropSize), float(accScale), accTopLeft);
+      src, weights, acc, cntr, rmap, float(dropSize), float(accScale),
+      accTopLeft, cuv);
 
   CF_ERROR("APP BUG: BAD srcImage.depth()=%d", src.depth());
   return false;

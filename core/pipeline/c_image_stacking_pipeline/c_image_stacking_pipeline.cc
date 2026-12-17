@@ -1247,7 +1247,6 @@ bool c_image_stacking_pipeline::accumulate_frame(cv::InputArray current_frame, c
       _color_align_uv_revision);
 
   const cv::Mat2f * cauv = _color_align_uv_maps ? _color_align_uv_maps->uv : nullptr;
-  CF_DEBUG("cauv: %p", cauv);
 
   if ( is_bayer_pattern(colorid) ) {
     if ( !_frame_accumulation->add(_raw_bayer_image, current_weights, current_remap, tl, cauv) ) {

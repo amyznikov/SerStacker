@@ -15,7 +15,9 @@ bool rgb_drizzle_accumulate(cv::InputArray src, cv::InputArray weights,
     cv::InputOutputArray acc, cv::InputOutputArray cntr, cv::InputArray rmap,
     double dropSize = 1.0,
     double accScale = 1.0, // ratio of acc pixel size / src pixel size
-    const cv::Point & accTopleft = cv::Point(0, 0));
+    const cv::Point & accTopleft = cv::Point(0, 0),
+    const cv::Mat2f cuv[/*src.channels()*/] = nullptr);
+
 
 bool rgb_drizzle_compute(cv::InputArray acc, cv::InputArray cntr,
     cv::OutputArray avg, cv::OutputArray mask,

@@ -19,6 +19,7 @@ public:
   DECLATE_IMAGE_PROCESSOR_CLASS_FACTORY(c_align_color_channels_routine,
       "align_color_channels", "Align color channels to reference one");
 
+  ~c_align_color_channels_routine() final;
   bool serialize(c_config_setting settings, bool save) final;
   bool process(cv::InputOutputArray image, cv::InputOutputArray mask = cv::noArray()) final;
   static void getcontrols(c_control_list & ctls, const ctlbind_context & ctx);
@@ -26,12 +27,17 @@ public:
 protected:
   bool copy_transfrom_parameters_to_clipboard();
   bool paste_transfrom_parameters_from_clipboard();
+  bool publish_uv();
+  bool unpublish_uv();
 
 protected:
   c_align_color_channels _algorithm;
   c_align_color_channels_options _opts;
+
   int referenceChannel = 1;
   bool estimate = true;
+
+
 };
 
 #endif /* __c_align_color_channels_routine_h__ */

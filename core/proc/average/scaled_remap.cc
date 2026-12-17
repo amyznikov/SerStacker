@@ -237,6 +237,123 @@ bool scaled_remap(cv::InputArray src, cv::InputArray weights,
   return true;
 }
 
+#if 1
+bool scaled_remap(cv::InputArray src,
+    cv::InputArray weights,
+    cv::InputArray _rmap,
+    DRIZZLE_SCALE scale,
+    int interpolation,
+    const cv::Rect & validROI,
+    cv::OutputArray remapped_src,
+    cv::OutputArray remapped_weights,
+    cv::Mat2f & scratch_rmap,
+    const cv::Mat2f uv[/*src.channes()*/])
+{
+  if ( !uv || src.empty() ) {
+    return scaled_remap(src, weights, _rmap, scale, interpolation,
+        validROI, remapped_src, remapped_weights, scratch_rmap);
+  }
+
+  const int cn = src.channels();
+  bool has_uv = false;
+
+  for ( int c = 0; c < cn; ++c ) {
+    if ( !uv[c].empty() ) {
+      if ( uv[c].cols < 1 || uv[c].rows < 1 ) {
+        CF_ERROR("scaled_remap: invalid uv[%d] size %dx%d", c, uv[c].cols, uv[c].rows);
+        return false;
+      }
+      has_uv = true;
+    }
+  }
+
+  if ( !has_uv ) {
+    return scaled_remap(src, weights, _rmap, scale, interpolation,
+        validROI, remapped_src, remapped_weights, scratch_rmap);
+  }
+
+  const cv::Size srcSize = src.size();
+  const cv::Size gridSize = _rmap.empty() ? srcSize : _rmap.size();
+  const cv::Size scaledGridSize = scale_size(gridSize, scale);
+
+  const cv::Rect roi = validROI.empty() ?
+      cv::Rect(0, 0, scaledGridSize.width, scaledGridSize.height) :
+      (validROI & cv::Rect(0, 0, scaledGridSize.width, scaledGridSize.height));
+
+  if ( roi.empty() ) {
+    CF_ERROR("scaled_remap: empty valid ROI");
+    return false;
+  }
+
+  if ( !_rmap.empty() && _rmap.type() != CV_32FC2 ) {
+    CF_ERROR("scaled_remap: bad rmap type=%d, expected CV_32FC2", _rmap.type());
+    return false;
+  }
+
+  const cv::Mat2f rmap = _rmap.empty() ? cv::Mat2f() : _rmap.getMat();
+
+  if ( remapped_src.needed() ) {
+
+    remapped_src.create(roi.size(), src.type());
+    cv::Mat dst = remapped_src.getMatRef();
+
+    cv::Mat srcc, dstc;
+
+    for ( int c = 0; c < cn; ++c ) {
+      cv::extractChannel(src, srcc, c);
+
+      if ( !uv[c].empty() ) {
+        if ( rmap.empty() || scale == DRIZZLE_SCALE_10x ) {
+          build_channel_remap_1x(rmap, uv[c], srcSize, scaledGridSize, roi, scratch_rmap);
+          cv::remap(srcc, dstc, scratch_rmap, cv::noArray(),
+              interpolation, cv::BORDER_REFLECT101);
+        }
+        else {
+          if ( !upscaleRemap(rmap, uv[c], scratch_rmap, scaledGridSize) ) {
+            CF_ERROR("scaled_remap: upscaleRemap() fails for channel %d", c);
+            return false;
+          }
+          cv::remap(srcc, dstc, scratch_rmap(roi), cv::noArray(),
+              interpolation, cv::BORDER_REFLECT101);
+        }
+      }
+      else if ( rmap.empty() && scale == DRIZZLE_SCALE_10x ) {
+        srcc(roi).copyTo(dstc);
+      }
+      else if ( rmap.empty() ) {
+        cv::Mat resized;
+        cv::resize(srcc, resized, scaledGridSize, 0, 0, interpolation);
+        resized(roi).copyTo(dstc);
+      }
+      else if ( scale == DRIZZLE_SCALE_10x ) {
+        cv::remap(srcc, dstc, rmap(roi), cv::noArray(),
+            interpolation, cv::BORDER_REFLECT101);
+      }
+      else {
+        if ( !upscaleRemap(rmap, scratch_rmap, scaledGridSize) ) {
+          CF_ERROR("scaled_remap: upscaleRemap() fails for channel %d", c);
+          return false;
+        }
+        cv::remap(srcc, dstc, scratch_rmap(roi), cv::noArray(),
+            interpolation, cv::BORDER_REFLECT101);
+      }
+
+      cv::insertChannel(dstc, dst, c);
+    }
+  }
+
+  if ( remapped_weights.needed() ) {
+    cv::OutputArray no_src = cv::noArray();
+    if ( !scaled_remap(src, weights, _rmap, scale, interpolation,
+        validROI, no_src, remapped_weights, scratch_rmap) ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+#else
 bool scaled_remap(cv::InputArray src,
     cv::InputArray weights,
     cv::InputArray rmap,
@@ -353,3 +470,5 @@ bool scaled_remap(cv::InputArray src,
 
   return true;
 }
+#endif
+

@@ -63,6 +63,11 @@ public:
   bool setImageTransforms(IMAGE_MOTION_TYPE motionType,
       const c_image_transform_params opts[4]);
 
+  const std::vector<cv::Mat2f> & rmaps() const
+  {
+    return _remaps;
+  }
+
 protected:
   void remap(cv::InputArray src, cv::OutputArray dst,
       const c_align_color_channels_options & opts,

@@ -65,8 +65,8 @@ public:
   c_laplacian_pyramid_focus_stacking() = default;
   c_laplacian_pyramid_focus_stacking(const c_laplacian_pyramid_focus_stacking_options & opts);
 
-  bool add(cv::InputArray src, cv::InputArray mask = cv::noArray());
-  bool add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap, const cv::Point & tl = cv::Point());
+  bool add(cv::InputArray src, cv::InputArray mask, const cv::Mat2f cauv[]);
+  bool add(cv::InputArray src, cv::InputArray mask, cv::InputArray rmap, const cv::Point & tl, const cv::Mat2f cauv[]);
   bool compute(cv::OutputArray avg, cv::OutputArray mask = cv::noArray(), double dscale = 1.0, int ddepth = -1) const;
   void clear();
 
@@ -89,6 +89,9 @@ public:
   {
     return _cntrp.empty() ? cv::Mat() : _cntrp.front();
   }
+
+protected:
+  bool update_pyramid(cv::InputArray src, cv::InputArray mask);
 
 protected:
   c_laplacian_pyramid_focus_stacking_options _opts;

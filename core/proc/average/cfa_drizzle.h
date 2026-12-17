@@ -27,19 +27,13 @@
  */
 
 bool cfa_drizzle_accumulate(cv::InputArray cfa_image, cv::InputArray weights,
-    cv::InputOutputArray _acc, cv::InputOutputArray _cntr, cv::InputArray rmap,
+    cv::InputOutputArray _acc, cv::InputOutputArray _cntr, cv::InputArray _rmap,
     const int cfa_lut[2][2],
     double dropSize = 1.0,
     double accScale = 1.0, // ratio of acc pixel size / src pixel size
-    const cv::Point & accTopleft = cv::Point(0, 0));
+    const cv::Point & accTopleft = cv::Point(0, 0),
+    const cv::Mat2f uv[3] = nullptr);
 
-bool cfa_drizzle_accumulate(cv::InputArray cfa_image, cv::InputArray weights,
-    cv::InputOutputArray _acc, cv::InputOutputArray _cntr, cv::InputArray rmap,
-    const int cfa_lut[2][2],
-    double dropSize,
-    double accScale,
-    const cv::Point & accTopleft,
-    const cv::Mat2f uv[3]);
 
 bool cfa_drizzle_compute(cv::InputArray acc, cv::InputArray cntr,
     cv::OutputArray avg, cv::OutputArray mask,

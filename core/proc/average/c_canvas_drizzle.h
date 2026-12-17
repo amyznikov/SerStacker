@@ -194,7 +194,9 @@ public:
     return _cntr;
   }
 
-  bool add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap, const cv::Point & tl = cv::Point());
+  bool add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap, const cv::Point & tl = cv::Point(),
+      const cv::Mat2f cauv[] = nullptr);
+
   bool compute(cv::OutputArray avg, cv::OutputArray mask = cv::noArray(), double dscale = 1.0, int ddepth = -1) const;
   bool getReferenceCrop(cv::OutputArray avg, cv::OutputArray mask, cv::Rect & outBbox) const;
 

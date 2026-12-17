@@ -367,7 +367,8 @@ void c_canvas_drizzle::maintainCanvasBoundaries(cv::Rect & accbbox)
   }
 }
 
-bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap, const cv::Point & tl)
+bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap, const cv::Point & tl,
+    const cv::Mat2f cauv[])
 {
   INSTRUMENT_REGION("");
 
@@ -470,7 +471,8 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
       break;
     }
     case DRIZZLE_CFA: {
-      if( !cfa_drizzle_accumulate(src, weights, _acc, _cntr, rmap, _cfa_lut, dropSize, accScale, accTopLeft) ) {
+      CF_DEBUG("CFA: cauv=%p", cauv);
+      if( !cfa_drizzle_accumulate(src, weights, _acc, _cntr, rmap, _cfa_lut, dropSize, accScale, accTopLeft, cauv) ) {
         CF_ERROR("cfa_drizzle_accumulate() fails");
         return false;
       }
@@ -483,13 +485,16 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
     case DRIZZLE_INTERPOLATE_LANCZOS4:
     case DRIZZLE_INTERPOLATE_NEAREST:
       if ( !accDstROI.empty() ) {
+
+        CF_DEBUG("INTERPOLATE: cauv=%p", cauv);
+
         const cv::Rect remappedValidROI(accDstROI.x - accTopLeft.x, accDstROI.y - accTopLeft.y,
             accDstROI.width, accDstROI.height);
 
         cv::Mat remapped_src, remapped_weights;
         if ( !scaled_remap(src, weights, rmap, _opts.drizzleScale,
             interpolationFlags(_opts.drizzleMethod), remappedValidROI,
-            remapped_src, remapped_weights, _rmap) ) {
+            remapped_src, remapped_weights, _rmap, cauv) ) {
           CF_ERROR("scaled_remap() fails");
           return false;
         }

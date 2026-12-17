@@ -69,8 +69,8 @@ public:
   virtual void set_colorid(COLORID colorid) = 0;
   virtual void release() = 0;
 
-  virtual bool add(cv::InputArray src, cv::InputArray mask) = 0;
-  virtual bool add(cv::InputArray src, cv::InputArray mask, cv::InputArray rmap, const cv::Point & tl = cv::Point()) = 0;
+  virtual bool add(cv::InputArray src, cv::InputArray mask, const cv::Mat2f cauv[] = nullptr) = 0;
+  virtual bool add(cv::InputArray src, cv::InputArray mask, cv::InputArray rmap, const cv::Point & tl = cv::Point(), const cv::Mat2f cauv[] = nullptr) = 0;
   virtual bool compute(cv::OutputArray avg, cv::OutputArray mask = cv::noArray(), double dscale = 1.0, int ddepth = -1) const = 0;
   virtual bool get_reference_crop(cv::OutputArray avg, cv::OutputArray mask, cv::Rect & outBbox) const = 0;
   virtual void clear() = 0;
@@ -118,14 +118,14 @@ public:
     _canvas.release();
   }
 
-  bool add(cv::InputArray src, cv::InputArray mask) final
+  bool add(cv::InputArray src, cv::InputArray mask, const cv::Mat2f cauv[]) final
   {
-    return _canvas.add(src, mask, cv::noArray());
+    return _canvas.add(src, mask, cv::noArray(), cv::Point(0,0), cauv);
   }
 
-  bool add(cv::InputArray src, cv::InputArray mask, cv::InputArray rmap, const cv::Point & tl = cv::Point()) final
+  bool add(cv::InputArray src, cv::InputArray mask, cv::InputArray rmap, const cv::Point & tl, const cv::Mat2f cauv[]) final
   {
-    return _canvas.add(src, mask, rmap, tl);
+    return _canvas.add(src, mask, rmap, tl, cauv);
   }
 
   bool compute(cv::OutputArray avg, cv::OutputArray mask, double dscale, int ddepth) const final
@@ -200,14 +200,14 @@ public:
     _canvas.clear();
   }
 
-  bool add(cv::InputArray src, cv::InputArray mask) final
+  bool add(cv::InputArray src, cv::InputArray mask, const cv::Mat2f cauv[]) final
   {
-    return _canvas.add(src, mask);
+    return _canvas.add(src, mask, cauv);
   }
 
-  bool add(cv::InputArray src, cv::InputArray mask, cv::InputArray rmap, const cv::Point & tl = cv::Point()) final
+  bool add(cv::InputArray src, cv::InputArray mask, cv::InputArray rmap, const cv::Point & tl, const cv::Mat2f cauv[]) final
   {
-    return _canvas.add(src, mask, rmap, tl);
+    return _canvas.add(src, mask, rmap, tl, cauv);
   }
 
   bool compute(cv::OutputArray avg, cv::OutputArray mask, double dscale, int ddepth) const final

@@ -27,15 +27,12 @@ struct c_blackboard_meta
   std::string description; // optional human-readable note
   uint64_t revision = 0;   // assigned automatically on put()
 
+  c_blackboard_meta() = default;
   c_blackboard_meta(const std::string & _schema, const std::string & _source,
       const std::string & _description = "") :
       schema(_schema), source(_source), description(_description)
   {
   }
-
-protected:
-  friend class c_blackboard;
-  c_blackboard_meta() = default;
 };
 
 class c_blackboard
@@ -108,16 +105,28 @@ public:
   }
 
   template<class T>
-  uint64_t put(const std::string & key, const std::shared_ptr<const T> & value, const c_blackboard_meta & meta)
+  uint64_t put(const std::shared_ptr<T> & value, const std::string & key,
+      const std::string & schema,
+      const std::string & source,
+      const std::string & description = "")
   {
+    if ( key.empty() || schema.empty() ) {
+      return 0;
+    }
+
     uint64_t rev = 0;
     change_callback cb;
-    entry next(std::type_index(typeid(T)), value, meta);
+
+    entry next(std::type_index(typeid(T)), value,
+        c_blackboard_meta(schema, source, description));
 
     if ( true ) {
       std::unique_lock<std::shared_mutex> lock(_mtx);
       next.meta.revision = rev = ++_revision;
-      std::swap(_entries.try_emplace(key, std::move(next)).first->second, next);
+      auto [it, inserted] = _entries.try_emplace(key, std::move(next));
+      if ( !inserted ) {
+        std::swap(it->second, next);
+      }
       cb = _on_change;
     }
 
@@ -129,69 +138,53 @@ public:
   }
 
   template<class T>
-  uint64_t emplace(const std::string & key, T && value,
-      const c_blackboard_meta & meta = c_blackboard_meta())
+  bool fetch(std::shared_ptr<const T> & data, const std::string & key, uint64_t & revision,
+      const std::string & expected_schema = std::string(),
+      bool * out_updated = nullptr) const
   {
-    using ValueType = std::decay_t<T>;
-    return put<ValueType>(key, std::make_shared<const ValueType>(std::forward<T>(value)),
-        std::move(meta));
+    if ( out_updated ) {
+      *out_updated = false;
+    }
+
+    std::shared_ptr<const T> old;
+    bool ok = false;
+
+    if ( true ) {
+      std::shared_lock<std::shared_mutex> lock(_mtx);
+      const auto it = _entries.find(key);
+
+      if ( it == _entries.end() ||
+          (!expected_schema.empty() && it->second.meta.schema != expected_schema) ) {
+        old = std::move(data);
+        revision = 0;
+      }
+      else if ( data && revision != 0 && it->second.meta.revision == revision ) {
+        ok = true;
+      }
+      else if ( std::shared_ptr<const T> fresh = it->second.as<T>() ) {
+        old = std::move(data);
+        data = std::move(fresh);
+        revision = it->second.meta.revision;
+        if ( out_updated ) {
+          *out_updated = true;
+        }
+        ok = true;
+      }
+      else {
+        old = std::move(data);
+        revision = 0;
+      }
+    }
+
+    return ok;
   }
 
-  template<class T>
-  bool get(const std::string & key, std::shared_ptr<const T> & out,
-      c_blackboard_meta * out_meta = nullptr,
-      const std::string & expected_schema = std::string()) const
+  bool erase(const std::string & key)
   {
-    std::shared_lock<std::shared_mutex> lock(_mtx);
-
-    const auto it = _entries.find(key);
-    if ( it == _entries.end() ) {
+    if ( key.empty() ) {
       return false;
     }
 
-    const entry & e = it->second;
-    if ( e.type != std::type_index(typeid(T)) ) {
-      return false;
-    }
-
-    if ( !expected_schema.empty() && e.meta.schema != expected_schema ) {
-      return false;
-    }
-
-    out = std::static_pointer_cast<const T>(e.data);
-    if ( out_meta ) {
-      *out_meta = e.meta;
-    }
-
-    return true;
-  }
-
-  bool inspect(const std::string & key, c_blackboard_meta & out_meta,
-      std::type_index * out_type = nullptr) const
-  {
-    std::shared_lock<std::shared_mutex> lock(_mtx);
-
-    const auto it = _entries.find(key);
-    if ( it == _entries.end() ) {
-      return false;
-    }
-
-    out_meta = it->second.meta;
-    if ( out_type ) {
-      *out_type = it->second.type;
-    }
-
-    return true;
-  }
-
-  bool contains(const std::string & key) const
-  {
-    std::shared_lock<std::shared_mutex> lock(_mtx);
-    return _entries.find(key) != _entries.end();
-  }
-
-  bool remove(const std::string & key)
-  {
     bool erased = false;
     uint64_t rev = 0;
     change_callback cb;
@@ -234,10 +227,37 @@ public:
     }
   }
 
+  template<class T>
+  static uint64_t push(const std::shared_ptr<T> & data, const std::string & key,
+      const std::string & schema,
+      const std::string & source,
+      const std::string & description = std::string())
+  {
+    return instance()->put<T>(data, key, schema, source, description);
+  }
+
+  template<class T>
+  static bool pull(std::shared_ptr<const T> & data, const std::string & key, uint64_t & revision,
+      const std::string & expected_schema = std::string(),
+      bool * out_updated = nullptr)
+  {
+    return instance()->fetch<T>(data, key, revision, expected_schema, out_updated);
+  }
+
+  static bool remove(const std::string & key)
+  {
+    return instance()->erase(key);
+  }
+
+  static void clear_all()
+  {
+    instance()->clear();
+  }
+
   static c_blackboard * instance()
   {
-    static c_blackboard _instance;
-    return &_instance;
+    static c_blackboard * _instance = new c_blackboard();
+    return _instance;
   }
 
 protected:
@@ -246,5 +266,9 @@ protected:
   change_callback _on_change;
   std::atomic<uint64_t> _revision{0};
 };
+
+
+
+
 
 #endif /* __c_blackboard_h__ */

@@ -668,6 +668,8 @@ bool c_image_stacking_pipeline::initialize_pipeline()
     _generating_master_frame = false;
     _master_options.registration.feature_registration.estimate_options.epipolar_derotation.camera_intrinsics = _camera_intrinsics;
     _stack_options.registration.feature_registration.estimate_options.epipolar_derotation.camera_intrinsics = _camera_intrinsics;
+    _color_align_uv_maps.reset();
+    _color_align_uv_revision = 0;
   }
 
   if ( !base::initialize_pipeline(_input_options) ) {
@@ -713,6 +715,8 @@ void c_image_stacking_pipeline::cleanup_pipeline()
   _streak_checker.clear();
   _frame_registration.reset();
   _frame_accumulation.reset();
+  _color_align_uv_maps.reset();
+  _color_align_uv_revision = 0;
 
   set_pipeline_stage(stacking_stage_idle);
 }
@@ -1238,14 +1242,21 @@ bool c_image_stacking_pipeline::accumulate_frame(cv::InputArray current_frame, c
 
   _frame_accumulation->set_colorid(colorid);
 
+  blackboard_pull(_color_align_uv_maps,
+      c_color_align_uv_maps_default_blackboard_key,
+      _color_align_uv_revision);
+
+  const cv::Mat2f * cauv = _color_align_uv_maps ? _color_align_uv_maps->uv : nullptr;
+  CF_DEBUG("cauv: %p", cauv);
+
   if ( is_bayer_pattern(colorid) ) {
-    if ( !_frame_accumulation->add(_raw_bayer_image, current_weights, current_remap, tl) ) {
+    if ( !_frame_accumulation->add(_raw_bayer_image, current_weights, current_remap, tl, cauv) ) {
       CF_ERROR("_frame_accumulation->add(_raw_bayer_image) fails");
       return false;
     }
   }
   else {
-    if ( !_frame_accumulation->add(current_frame, current_weights, current_remap, tl) ) {
+    if ( !_frame_accumulation->add(current_frame, current_weights, current_remap, tl, cauv) ) {
       CF_ERROR("_frame_accumulation->add(current_frame) fails");
       return false;
     }

@@ -80,18 +80,38 @@ void c_laplacian_pyramid_focus_stacking::clear()
   _accumulated_frames = 0;
 }
 
-bool c_laplacian_pyramid_focus_stacking::add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap, const cv::Point & tl)
+bool c_laplacian_pyramid_focus_stacking::add(cv::InputArray src, cv::InputArray mask,
+    cv::InputArray rmap, const cv::Point & tl, const cv::Mat2f cauv[])
 {
-  if ( !scaled_remap(src, weights, rmap, _opts.drizzleScale, cv::INTER_LINEAR, cv::Rect(),
-      _remapped_src, _remapped_mask, _rmap) ) {
+  if ( rmap.empty() ) {
+    return add(src, mask, cauv);
+  }
+
+  if ( !scaled_remap(src, mask, rmap, _opts.drizzleScale, cv::INTER_LINEAR, cv::Rect(),
+      _remapped_src, _remapped_mask, _rmap, cauv) ) {
     CF_ERROR("scaled_remap() fails");
     return false;
   }
 
-  return add(_remapped_src, _remapped_mask);
+  return update_pyramid(_remapped_src, _remapped_mask);
 }
 
-bool c_laplacian_pyramid_focus_stacking::add(cv::InputArray src, cv::InputArray mask)
+bool c_laplacian_pyramid_focus_stacking::add(cv::InputArray src, cv::InputArray mask, const cv::Mat2f cauv[])
+{
+  if ( !cauv ) {
+    return update_pyramid(src, mask);
+  }
+
+  if ( !scaled_remap(src, mask, cv::noArray(), _opts.drizzleScale, cv::INTER_LINEAR, cv::Rect(),
+      _remapped_src, _remapped_mask, _rmap, cauv) ) {
+    CF_ERROR("scaled_remap() fails");
+    return false;
+  }
+
+  return update_pyramid(src, mask);
+}
+
+bool c_laplacian_pyramid_focus_stacking::update_pyramid(cv::InputArray src, cv::InputArray mask)
 {
   const cv::Size srcSize = src.size();
   const int cn = src.channels();

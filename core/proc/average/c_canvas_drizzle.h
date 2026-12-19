@@ -217,7 +217,7 @@ public:
 
 protected:
   void generate_cfa_lut();
-  bool validateInput(cv::InputArray _src, cv::InputArray _weights, cv::InputArray _rmap,
+  bool validateInput(cv::InputArray _src, cv::InputArray _weights, cv::InputArray _rmap, bool have_cuv,
       int & out_required_acc_channels, int & out_required_cntr_channels) const;
 
   void maintainCanvasBoundaries(cv::Rect & accbox);
@@ -243,7 +243,6 @@ protected:
   int _cfa_lut[2][2] = {{0}};
   mutable std::mutex _mtx;
   cv::Mat _acc, _cntr;
-  cv::Mat2f _rmap;
   COLORID _colorid = COLORID_UNKNOWN;
   int _accumulated_frames = 0;
   cv::Rect _lastAccBox;

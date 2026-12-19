@@ -81,14 +81,14 @@ void c_laplacian_pyramid_focus_stacking::clear()
 }
 
 bool c_laplacian_pyramid_focus_stacking::add(cv::InputArray src, cv::InputArray mask,
-    cv::InputArray rmap, const cv::Point & tl, const cv::Mat2f cauv[])
+    cv::InputArray rmap, const cv::Point & tl, const cv::Mat2f cuv[])
 {
   if ( rmap.empty() ) {
-    return add(src, mask, cauv);
+    return add(src, mask, cuv);
   }
 
   if ( !scaled_remap(src, mask, rmap, _opts.drizzleScale, cv::INTER_LINEAR, cv::Rect(),
-      _remapped_src, _remapped_mask, _rmap, cauv) ) {
+      _remapped_src, _remapped_mask, cuv) ) {
     CF_ERROR("scaled_remap() fails");
     return false;
   }
@@ -96,14 +96,14 @@ bool c_laplacian_pyramid_focus_stacking::add(cv::InputArray src, cv::InputArray 
   return update_pyramid(_remapped_src, _remapped_mask);
 }
 
-bool c_laplacian_pyramid_focus_stacking::add(cv::InputArray src, cv::InputArray mask, const cv::Mat2f cauv[])
+bool c_laplacian_pyramid_focus_stacking::add(cv::InputArray src, cv::InputArray mask, const cv::Mat2f cuv[])
 {
-  if ( !cauv ) {
+  if ( !cuv ) {
     return update_pyramid(src, mask);
   }
 
   if ( !scaled_remap(src, mask, cv::noArray(), _opts.drizzleScale, cv::INTER_LINEAR, cv::Rect(),
-      _remapped_src, _remapped_mask, _rmap, cauv) ) {
+      _remapped_src, _remapped_mask, cuv) ) {
     CF_ERROR("scaled_remap() fails");
     return false;
   }
@@ -111,7 +111,7 @@ bool c_laplacian_pyramid_focus_stacking::add(cv::InputArray src, cv::InputArray 
   return update_pyramid(src, mask);
 }
 
-bool c_laplacian_pyramid_focus_stacking::update_pyramid(cv::InputArray src, cv::InputArray mask)
+bool c_laplacian_pyramid_focus_stacking::update_pyramid(cv::InputArray src, cv::InputArray _mask)
 {
   const cv::Size srcSize = src.size();
   const int cn = src.channels();
@@ -130,21 +130,30 @@ bool c_laplacian_pyramid_focus_stacking::update_pyramid(cv::InputArray src, cv::
     }
   }
 
-  if( !mask.empty() ) {
-    if( mask.size() != srcSize ) {
+  cv::Mat image, mask;
+
+  if( !_mask.empty() ) {
+    if( _mask.size() != srcSize ) {
       CF_ERROR("Bad mask size %dx%d not match to src image size %dx%d",
-          mask.cols(), mask.rows(), srcSize.width, srcSize.height);
+          _mask.cols(), _mask.rows(), srcSize.width, srcSize.height);
       return false;
     }
-    if( mask.type() != CV_8UC1 ) {
-      CF_ERROR("Bad mask type %d (depth=%d channels=%d). Must be CV_8UC1",
-          mask.type(), mask.depth(), mask.channels());
-      return false;
+    if ( _mask.channels() == 1 ) {
+      if( _mask.depth() == CV_8U ) {
+        mask = _mask.getMat();
+      }
+      else {
+        cv::compare(_mask, 0, mask, cv::CMP_GT);
+      }
+    }
+    else {
+      reduce_color_channels(_mask, mask, cv::REDUCE_MIN);
+      if( _mask.depth() != CV_8U ) {
+        cv::compare(mask, 0, mask, cv::CMP_GT);
+      }
     }
   }
 
-
-  cv::Mat image;
   if ( !_opts.inpaint_mask_holes ) {
     image = src.getMat();
   }
@@ -152,8 +161,9 @@ bool c_laplacian_pyramid_focus_stacking::update_pyramid(cv::InputArray src, cv::
     average_pyramid_inpaint(src, mask, image, cv::noArray(), 32);
   }
 
-  if( G.empty() && (_opts.ksigma > 0 || _opts.kradius > 0) ) {
-    G = cv::getGaussianKernel(std::max(0, 2 * _opts.kradius + 1),
+  if( G.empty() && _opts.ksigma > 0  ) {
+    const int kradius = (int )(std::max(1., 3 * _opts.ksigma + 0.5));
+    G = cv::getGaussianKernel(std::max(0, 2 * kradius + 1),
         std::max(0., _opts.ksigma),
         CV_32F);
   }
@@ -267,7 +277,7 @@ bool serialize_laplacian_pyramid_focus_stacking_options(c_config_setting section
   SERIALIZE_OPTION(section, save, opts, drizzleScale);
   SERIALIZE_OPTION(section, save, opts, fusingPolicy);
   SERIALIZE_OPTION(section, save, opts, ksigma);
-  SERIALIZE_OPTION(section, save, opts, kradius);
+  // SERIALIZE_OPTION(section, save, opts, kradius);
   SERIALIZE_OPTION(section, save, opts, inpaint_mask_holes);
   SERIALIZE_OPTION(section, save, opts, avgchannels);
   return true;

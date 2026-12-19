@@ -68,6 +68,7 @@ static cv::InterpolationFlags interpolationFlags(DRIZZLE_METHOD m)
   return cv::INTER_MAX;
 }
 
+
 void c_canvas_drizzle::generate_cfa_lut()
 {
   switch (_colorid) {
@@ -172,12 +173,11 @@ void c_canvas_drizzle::release()
 {
   _acc.release();
   _cntr.release();
-  _rmap.release();
   _accumulated_frames = 0;
 }
 
 bool c_canvas_drizzle::validateInput(cv::InputArray _src, cv::InputArray _weights, cv::InputArray _rmap,
-    int & out_required_acc_channels, int & out_required_cntr_channels) const
+    bool have_cuv, int & out_required_acc_channels, int & out_required_cntr_channels) const
 {
   if( _src.empty() ) {
     CF_ERROR("Input image is empty");
@@ -217,16 +217,17 @@ bool c_canvas_drizzle::validateInput(cv::InputArray _src, cv::InputArray _weight
         return false;
       }
       out_required_acc_channels = src_channels;
-      out_required_cntr_channels = _weights.empty() ? 1 : _weights.channels();
+      //out_required_cntr_channels = _weights.empty() ? 1 : _weights.channels();
+      out_required_cntr_channels = have_cuv ? src_channels : _weights.empty() ? 1 : _weights.channels();
       return true;
 
     case DRIZZLE_RGB:
-      if( cfa_input_expected ) {
+      if ( cfa_input_expected ) {
         CF_ERROR("Bad combination of _colorid=%d and drizzle method=%d", _colorid, _opts.drizzleMethod);
         return false;
       }
       out_required_acc_channels = src_channels;
-      out_required_cntr_channels = _weights.empty() ? 1 : _weights.channels();
+      out_required_cntr_channels = have_cuv ? src_channels : _weights.empty() ? 1 : _weights.channels();
       return true;
 
     case DRIZZLE_CFA:
@@ -258,6 +259,7 @@ bool c_canvas_drizzle::validateInput(cv::InputArray _src, cv::InputArray _weight
       }
       out_required_acc_channels = src_channels;
       out_required_cntr_channels = _weights.empty() ? 1 : _weights.channels();
+      // out_required_cntr_channels = have_cuv ? src_channels : _weights.empty() ? 1 : _weights.channels();
       return true;
 
     default:
@@ -368,7 +370,7 @@ void c_canvas_drizzle::maintainCanvasBoundaries(cv::Rect & accbbox)
 }
 
 bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::InputArray rmap, const cv::Point & tl,
-    const cv::Mat2f cauv[])
+    const cv::Mat2f cuv[/*src.channels*/])
 {
   INSTRUMENT_REGION("");
 
@@ -379,7 +381,7 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
   }
 
   int requiredAccChannels = 0, requiredCntrChannels = 0;
-  if( !validateInput(src, weights, rmap, requiredAccChannels, requiredCntrChannels) ) {
+  if( !validateInput(src, weights, rmap, cuv != nullptr, requiredAccChannels, requiredCntrChannels) ) {
     CF_ERROR("c_canvas_drizzle: validateInput() fails");
     return false;
   }
@@ -388,6 +390,7 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
   const cv::Size gridSize = rmap.empty() ? srcSize : rmap.size();
   const cv::Size accGridSize = scaleSize(gridSize);
 
+  cv::Point unscaledTopLeft(0, 0);
   cv::Point accTopLeft(0, 0);
   cv::Rect accDstROI;
 
@@ -423,7 +426,6 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
     }
 
     const cv::Rect accFullRect(0, 0, accSize.width, accSize.height);
-
     switch (_opts.canvasMode) {
       case CANVAS_MODE_FIXED: {
         accTopLeft = cv::Point(0, 0);
@@ -434,6 +436,7 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
       //case CANVAS_MODE_MOSAIC:
       case CANVAS_MODE_TRACKING: {
         if( _accumulated_frames > 0 ) {
+          unscaledTopLeft = tl;
           accTopLeft = scalePoint(tl);
         }
         else {
@@ -441,6 +444,7 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
           const int step = getGridStep(_opts.drizzleScale);
           accTopLeft.x = (((accSize.width - accGridSize.width) / 2) / step) * step;
           accTopLeft.y = (((accSize.height - accGridSize.height) / 2) / step) * step;
+          unscaledTopLeft = unscaleRect(cv::Rect(accTopLeft.x, accTopLeft.y, 0, 0)).tl();
         }
 
         accDstROI = cv::Rect(accTopLeft.x, accTopLeft.y, accGridSize.width, accGridSize.height) & accFullRect;
@@ -453,25 +457,27 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
     }
   }
 
+
+  const cv::Mat2f reference_rmap = rmap.getMat();
   const double dropSize = _opts.dropSize;
 
   switch (_opts.drizzleMethod) {
     case DRIZZLE_BILINEAR_SPLATTING: {
-      if( !bilinear_splatting_accumulate(src, weights, _acc, _cntr, rmap, accScale, accTopLeft) ) {
+      if( !bilinear_splatting_accumulate(src, weights, _acc, _cntr, rmap, accScale, accTopLeft, cuv) ) {
         CF_ERROR("rgb_drizzle_accumulate() fails");
         return false;
       }
       break;
     }
     case DRIZZLE_RGB: {
-      if( !rgb_drizzle_accumulate(src, weights, _acc, _cntr, rmap, dropSize, accScale, accTopLeft) ) {
+      if( !rgb_drizzle_accumulate(src, weights, _acc, _cntr, rmap, dropSize, accScale, accTopLeft, cuv) ) {
         CF_ERROR("rgb_drizzle_accumulate() fails");
         return false;
       }
       break;
     }
     case DRIZZLE_CFA: {
-      if( !cfa_drizzle_accumulate(src, weights, _acc, _cntr, rmap, _cfa_lut, dropSize, accScale, accTopLeft, cauv) ) {
+      if( !cfa_drizzle_accumulate(src, weights, _acc, _cntr, rmap, _cfa_lut, dropSize, accScale, accTopLeft, cuv) ) {
         CF_ERROR("cfa_drizzle_accumulate() fails");
         return false;
       }
@@ -489,10 +495,11 @@ bool c_canvas_drizzle::add(cv::InputArray src, cv::InputArray weights, cv::Input
             accDstROI.width, accDstROI.height);
 
         cv::Mat remapped_src, remapped_weights;
-        if ( !scaled_remap(src, weights, rmap, _opts.drizzleScale,
+
+        if ( !scaled_remap(src, weights, reference_rmap, _opts.drizzleScale,
             interpolationFlags(_opts.drizzleMethod), remappedValidROI,
-            remapped_src, remapped_weights, _rmap, cauv) ) {
-          CF_ERROR("scaled_remap() fails");
+            remapped_src, remapped_weights, cuv) ) {
+            CF_ERROR("scaled_remap() fails");
           return false;
         }
 

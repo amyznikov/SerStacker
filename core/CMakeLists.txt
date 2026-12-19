@@ -78,12 +78,12 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 # ----------------------------------------------------------------------------
 
 #set_source_files_properties(
-#    average/rgb_drizzle.cc
-#    PROPERTIES COMPILE_OPTIONS "-fopt-info-vec-all=/home/projects/temp/vec_reports/rgb_drizzle_report.txt"
+#   proc/average/rgb_drizzle2.cc
+#   PROPERTIES COMPILE_OPTIONS "-fopt-info-vec-all=/home/projects/temp/vec_reports/rgb_drizzle2_report.txt"
 #)
 
-#set_source_files_properties(
-#    average/qsplatting.cc
-#    PROPERTIES COMPILE_OPTIONS "-fopt-info-vec-all=/home/projects/temp/vec_reports/qsplatting_report.txt"
-#)
+set_source_files_properties(
+    proc/average/bilinear_splatting.cc
+    PROPERTIES COMPILE_OPTIONS "-fopt-info-vec-all=/home/projects/temp/vec_reports/bilinear_splatting_report.txt"
+)
 

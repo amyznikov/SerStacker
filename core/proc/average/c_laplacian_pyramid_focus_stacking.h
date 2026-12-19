@@ -24,7 +24,7 @@ struct c_laplacian_pyramid_focus_stacking_options
   DRIZZLE_SCALE drizzleScale = DRIZZLE_SCALE_10x;
   LAPLACIAN_PYRAMID_FOCUS_STACKING_FUSING_POLICY fusingPolicy = LAPLACIAN_PYRAMID_FOCUS_STACKING_SELECT_MAX_ENERGY;
   double ksigma = 0;
-  int kradius = 0;
+  //int kradius = 0;
   bool inpaint_mask_holes = true;
   bool avgchannels = true;
 };
@@ -36,7 +36,7 @@ static inline void ctlbind(c_ctlist<RootObjectType> & ctls, const c_ctlbind_cont
   using S = c_laplacian_pyramid_focus_stacking_options;
   ctlbind(ctls, "Drizzle Scale:",  ctx(&S::drizzleScale), "");
   ctlbind(ctls, "Fusing Policy:",  ctx(&S::fusingPolicy), "");
-  ctlbind(ctls, "kradius:",  ctx(&S::kradius), "");
+  //ctlbind(ctls, "kradius:",  ctx(&S::kradius), "");
   ctlbind(ctls, "ksigma:",  ctx(&S::ksigma), "");
   ctlbind(ctls, "inpaint mask:",  ctx(&S::inpaint_mask_holes), "");
   ctlbind(ctls, "avgchannels:",  ctx(&S::avgchannels), "");
@@ -98,7 +98,6 @@ protected:
   std::vector<cv::Mat> _accp;
   std::vector<cv::Mat> _cntrp;
   cv::Mat _remapped_src, _remapped_mask;
-  cv::Mat2f _rmap;
   cv::Mat1f G;
   int _accumulated_frames = 0;
 };

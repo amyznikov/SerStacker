@@ -34,19 +34,93 @@ namespace {
 // Precompute pixel weights and the boundaries for Quadratic B-spline interpolation on rmap grid
 struct XTabsSoA
 {
-  std::vector<int> x0;
-  std::vector<float> wx0;
-  std::vector<float> wx1;
-  std::vector<float> wx2;
+  std::unique_ptr<int[]> ibuf;
+  std::unique_ptr<float[]> fbuf;
+
+  int * x0 = nullptr;
+  float * wx0 = nullptr;
+  float * wx1 = nullptr;
+  float * wx2 = nullptr;
 
   void resize(size_t n)
   {
-    x0.resize(n);
-    wx0.resize(n);
-    wx1.resize(n);
-    wx2.resize(n);
+    const size_t stride = (n + 7) & ~size_t(7);
+    ibuf = std::make_unique<int[]>(stride);
+    fbuf = std::make_unique<float[]>(stride * 3);
+    x0  = ibuf.get();
+    wx0 = fbuf.get() + stride * 0;
+    wx1 = fbuf.get() + stride * 1;
+    wx2 = fbuf.get() + stride * 2;
   }
 };
+
+// Thread-local row buffers for vectorized B-spline evaluation
+struct CFA_RowBuffers
+{
+  std::unique_ptr<float[]> fbuf;
+
+  float * px = nullptr;
+  float * py = nullptr;
+  float * jac = nullptr;
+
+  explicit CFA_RowBuffers(size_t n)
+  {
+    const size_t stride = (n + 7) & ~size_t(7);
+    fbuf = std::make_unique<float[]>(stride * 3);
+
+    px = fbuf.get() + stride * 0;
+    py = fbuf.get() + stride * 1;
+    jac    = fbuf.get() + stride * 2;
+    std::fill_n(jac, n, 1.f);
+  }
+};
+
+// Thread-local channel row buffers for vectorized B-spline evaluation
+struct CFA_RowChannelBuffers
+{
+  std::unique_ptr<float[]> fbuf;
+  std::unique_ptr<int[]> ibuf;
+
+  float * ref_px = nullptr;
+  float * ref_py = nullptr;
+  float * jac    = nullptr;
+  float * tmp_px = nullptr;
+  float * tmp_py = nullptr;
+  float * w00    = nullptr;
+  float * w01    = nullptr;
+  float * w10    = nullptr;
+  float * w11    = nullptr;
+
+  int * ix0 = nullptr;
+  int * ix1 = nullptr;
+  int * iy0 = nullptr;
+  int * iy1 = nullptr;
+
+  explicit CFA_RowChannelBuffers(size_t n)
+  {
+    const size_t stride = (n + 7) & ~size_t(7);
+    fbuf = std::make_unique<float[]>(stride * 9);
+    ibuf = std::make_unique<int[]>(stride * 4);
+
+    ref_px = fbuf.get() + stride * 0;
+    ref_py = fbuf.get() + stride * 1;
+    jac    = fbuf.get() + stride * 2;
+    tmp_px = fbuf.get() + stride * 3;
+    tmp_py = fbuf.get() + stride * 4;
+    w00    = fbuf.get() + stride * 5;
+    w01    = fbuf.get() + stride * 6;
+    w10    = fbuf.get() + stride * 7;
+    w11    = fbuf.get() + stride * 8;
+
+    ix0 = ibuf.get() + stride * 0;
+    ix1 = ibuf.get() + stride * 1;
+    iy0 = ibuf.get() + stride * 2;
+    iy1 = ibuf.get() + stride * 3;
+
+    std::fill_n(jac, n, 1.f);
+  }
+};
+
 
 static void generate_xtabs(const int grid_width, const int dst_width, const float step_x,
     XTabsSoA & xtabs, int & out_x_begin, int & out_x_end)
@@ -59,10 +133,10 @@ static void generate_xtabs(const int grid_width, const int dst_width, const floa
 
   xtabs.resize(dst_width);
 
-  int * __restrict x0p = xtabs.x0.data();
-  float * __restrict wx0p = xtabs.wx0.data();
-  float * __restrict wx1p = xtabs.wx1.data();
-  float * __restrict wx2p = xtabs.wx2.data();
+  int * __restrict x0p = xtabs.x0;
+  float * __restrict wx0p = xtabs.wx0;
+  float * __restrict wx1p = xtabs.wx1;
+  float * __restrict wx2p = xtabs.wx2;
 
   for( int x = 0; x < dst_width; ++x ) {
     const float fx = float(x) * step_x + offset_x;
@@ -89,6 +163,170 @@ static void generate_xtabs(const int grid_width, const int dst_width, const floa
   out_x_begin = x_begin;
   out_x_end = x_end;
 }
+
+static ALWAYS_INLINE
+void prepare_cfa_channel_row(int width, int c,
+    const float * const __restrict ref_px,
+    const float * const __restrict ref_py,
+    const float * const __restrict jac,
+    const int cfa_cols, const int cfa_rows,
+    const float half_drop, const float half_src_step,
+    const int cfa_lut[2][2],
+    const uint8_t * const __restrict cuv_base, const size_t cuv_stride,
+    CFA_RowChannelBuffers & buf)
+{
+  const int sxmax = cfa_cols - 1;
+  const int symax = cfa_rows - 1;
+  const float bxmin = -0.5f, bxmax = float(cfa_cols) - 0.5f;
+  const float bymin = -0.5f, bymax = float(cfa_rows) - 0.5f;
+
+  const uint32_t phase_mask =
+      (uint32_t(cfa_lut[0][0] == c) << 0) |
+      (uint32_t(cfa_lut[0][1] == c) << 1) |
+      (uint32_t(cfa_lut[1][0] == c) << 2) |
+      (uint32_t(cfa_lut[1][1] == c) << 3);
+
+  if ( cuv_base ) {
+    float * const __restrict tpx = buf.tmp_px;
+    float * const __restrict tpy = buf.tmp_py;
+#pragma GCC ivdep
+    for ( int x = 0; x < width; ++x ) {
+      const float rpx = ref_px[x];
+      const float rpy = ref_py[x];
+      const int lx = std::clamp(int(rpx + 0.5f), 0, sxmax);
+      const int ly = std::clamp(int(rpy + 0.5f), 0, symax);
+      const cv::Vec2f dc = ((const cv::Vec2f *)(cuv_base + ly * cuv_stride))[lx];
+      tpx[x] = rpx + dc[0];
+      tpy[x] = rpy + dc[1];
+    }
+  }
+
+  const float * const __restrict px_src = cuv_base ? buf.tmp_px : ref_px;
+  const float * const __restrict py_src = cuv_base ? buf.tmp_py : ref_py;
+
+  int * const __restrict ix0p = buf.ix0;
+  int * const __restrict ix1p = buf.ix1;
+  int * const __restrict iy0p = buf.iy0;
+  int * const __restrict iy1p = buf.iy1;
+  float * const __restrict w00p = buf.w00;
+  float * const __restrict w01p = buf.w01;
+  float * const __restrict w10p = buf.w10;
+  float * const __restrict w11p = buf.w11;
+
+#pragma GCC ivdep
+  for ( int x = 0; x < width; ++x ) {
+    const float px = px_src[x];
+    const float py = py_src[x];
+
+    const int tx = int(px);
+    const int ty = int(py);
+    const int sx0 = tx - int(float(tx) > px);
+    const int sy0 = ty - int(float(ty) > py);
+    const int sx1 = sx0 + 1;
+    const int sy1 = sy0 + 1;
+
+    ix0p[x] = std::clamp(sx0, 0, sxmax);
+    ix1p[x] = std::clamp(sx1, 0, sxmax);
+    iy0p[x] = std::clamp(sy0, 0, symax);
+    iy1p[x] = std::clamp(sy1, 0, symax);
+
+    const float m00 = float((phase_mask >> (((sy0 & 1) << 1) | (sx0 & 1))) & 1u);
+    const float m01 = float((phase_mask >> (((sy0 & 1) << 1) | (sx1 & 1))) & 1u);
+    const float m10 = float((phase_mask >> (((sy1 & 1) << 1) | (sx0 & 1))) & 1u);
+    const float m11 = float((phase_mask >> (((sy1 & 1) << 1) | (sx1 & 1))) & 1u);
+
+    const float fsx0 = float(sx0);
+    const float fsy0 = float(sy0);
+    const float fsx1 = fsx0 + 1.f;
+    const float fsy1 = fsy0 + 1.f;
+
+    const float jac2w = jac[x] * ((px >= bxmin) & (px <= bxmax) & (py >= bymin) & (py <= bymax));
+    const float ax0 = px - half_src_step, ax1 = px + half_src_step;
+    const float ay0 = py - half_src_step, ay1 = py + half_src_step;
+
+    const float wx0 = std::max(0.0f, std::min(ax1, fsx0 + half_drop) - std::max(ax0, fsx0 - half_drop));
+    const float wx1 = std::max(0.0f, std::min(ax1, fsx1 + half_drop) - std::max(ax0, fsx1 - half_drop));
+    const float wy0 = std::max(0.0f, std::min(ay1, fsy0 + half_drop) - std::max(ay0, fsy0 - half_drop));
+    const float wy1 = std::max(0.0f, std::min(ay1, fsy1 + half_drop) - std::max(ay0, fsy1 - half_drop));
+
+    w00p[x] = wy0 * wx0 * jac2w * m00;
+    w01p[x] = wy0 * wx1 * jac2w * m01;
+    w10p[x] = wy1 * wx0 * jac2w * m10;
+    w11p[x] = wy1 * wx1 * jac2w * m11;
+  }
+}
+
+static ALWAYS_INLINE
+cv::Vec2f eval_bspline_row_edge(const int lx, const int gxmax,
+    const int * const __restrict xtab_x0,
+    const float * const __restrict xtab_wx0,
+    const float * const __restrict xtab_wx1,
+    const float * const __restrict xtab_wx2,
+    const cv::Vec2f * __restrict rmp0,
+    const cv::Vec2f * __restrict rmp1,
+    const cv::Vec2f * __restrict rmp2,
+    const float wy0,
+    const float wy1,
+    const float wy2)
+{
+  const int tx0 = xtab_x0[lx];
+  const float twx0 = xtab_wx0[lx];
+  const float twx1 = xtab_wx1[lx];
+  const float twx2 = xtab_wx2[lx];
+
+  const int x0 = std::max(0, std::min(tx0, gxmax));
+  const int x1 = std::max(0, std::min(tx0 + 1, gxmax));
+  const int x2 = std::max(0, std::min(tx0 + 2, gxmax));
+
+  const cv::Vec2f v0 = rmp0[x0] * twx0 + rmp0[x1] * twx1 + rmp0[x2] * twx2;
+  const cv::Vec2f v1 = rmp1[x0] * twx0 + rmp1[x1] * twx1 + rmp1[x2] * twx2;
+  const cv::Vec2f v2 = rmp2[x0] * twx0 + rmp2[x1] * twx1 + rmp2[x2] * twx2;
+  return v0 * wy0 + v1 * wy1 + v2 * wy2;
+}
+
+static ALWAYS_INLINE
+void eval_bspline_row_center(int xbeg, int center_len,
+    const int * const __restrict xtab_x0,
+    const float * const __restrict xtab_wx0,
+    const float * const __restrict xtab_wx1,
+    const float * const __restrict xtab_wx2,
+    const cv::Vec2f * const __restrict rmp0,
+    const cv::Vec2f * const __restrict rmp1,
+    const cv::Vec2f * const __restrict rmp2,
+    float wy0, float wy1, float wy2,
+    float * const __restrict px_buf,
+    float * const __restrict py_buf,
+    float * const __restrict jac_buf)
+{
+  for ( int i = 0; i < center_len; ++i ) {
+    const int lx = xbeg + i;
+    const int tx0 = xtab_x0[lx];
+    const float twx0 = xtab_wx0[lx];
+    const float twx1 = xtab_wx1[lx];
+    const float twx2 = xtab_wx2[lx];
+
+    const cv::Vec2f * __restrict p0 = rmp0 + tx0;
+    const cv::Vec2f * __restrict p1 = rmp1 + tx0;
+    const cv::Vec2f * __restrict p2 = rmp2 + tx0;
+
+    // Vertical B-spline contraction for the 3 columns
+    const cv::Vec2f q0 = p0[0] * wy0 + p1[0] * wy1 + p2[0] * wy2;
+    const cv::Vec2f q1 = p0[1] * wy0 + p1[1] * wy1 + p2[1] * wy2;
+    const cv::Vec2f q2 = p0[2] * wy0 + p1[2] * wy1 + p2[2] * wy2;
+
+    // Horizontal contraction for final point p
+    const cv::Vec2f p = q0 * twx0 + q1 * twx1 + q2 * twx2;
+
+    // Analytical derivatives (reusing q0, q2 and row differences)
+    const cv::Vec2f d_gx = q2 - q0;
+    const cv::Vec2f d_gy = (p2[0] - p0[0]) * twx0 + (p2[1] - p0[1]) * twx1 + (p2[2] - p0[2]) * twx2;
+
+    px_buf[i] = p[0];
+    py_buf[i] = p[1];
+    jac_buf[i] = 0.25f * std::abs(d_gx[0] * d_gy[1] - d_gx[1] * d_gy[0]);
+  }
+}
+
 
 template<class _Tp, class _Tpw>
 static ALWAYS_INLINE
@@ -203,161 +441,59 @@ void accumulate_cfa_pixel(float px, float py, const float jac_det,
   }
 }
 
-//////////////////////////////////////////////////
-struct UvPlaneView
-{
-  const uint8_t * base = nullptr;
-  size_t stride = 0;
-  int cols = 0;
-  int rows = 0;
-};
-
-static ALWAYS_INLINE
-cv::Vec2f sample_uv_offset(const UvPlaneView & uv, float u, float v)
-{
-  const int ux0 = cvFloor(u);
-  const int uy0 = cvFloor(v);
-  const float fx = u - float(ux0);
-  const float fy = v - float(uy0);
-
-  if ( CV_LIKELY(ux0 >= 0 && ux0 < uv.cols - 1 && uy0 >= 0 && uy0 < uv.rows - 1) ) {
-    const cv::Vec2f * const __restrict r0 =
-        (const cv::Vec2f *)(uv.base + size_t(uy0) * uv.stride) + ux0;
-    const cv::Vec2f * const __restrict r1 =
-        (const cv::Vec2f *)(uv.base + size_t(uy0 + 1) * uv.stride) + ux0;
-
-    const float t0x = r0[0][0] + (r0[1][0] - r0[0][0]) * fx;
-    const float t0y = r0[0][1] + (r0[1][1] - r0[0][1]) * fx;
-    const float t1x = r1[0][0] + (r1[1][0] - r1[0][0]) * fx;
-    const float t1y = r1[0][1] + (r1[1][1] - r1[0][1]) * fx;
-
-    return cv::Vec2f(t0x + (t1x - t0x) * fy, t0y + (t1y - t0y) * fy);
-  }
-
-  const int max_ux = uv.cols - 1;
-  const int max_uy = uv.rows - 1;
-  const int ix0 = std::clamp(ux0, 0, max_ux);
-  const int ix1 = std::clamp(ux0 + 1, 0, max_ux);
-  const int iy0 = std::clamp(uy0, 0, max_uy);
-  const int iy1 = std::clamp(uy0 + 1, 0, max_uy);
-
-  const cv::Vec2f * const __restrict r0 =
-      (const cv::Vec2f *)(uv.base + size_t(iy0) * uv.stride);
-  const cv::Vec2f * const __restrict r1 =
-      (const cv::Vec2f *)(uv.base + size_t(iy1) * uv.stride);
-
-  const float t0x = r0[ix0][0] + (r0[ix1][0] - r0[ix0][0]) * fx;
-  const float t0y = r0[ix0][1] + (r0[ix1][1] - r0[ix0][1]) * fx;
-  const float t1x = r1[ix0][0] + (r1[ix1][0] - r1[ix0][0]) * fx;
-  const float t1y = r1[ix0][1] + (r1[ix1][1] - r1[ix0][1]) * fx;
-
-  return cv::Vec2f(t0x + (t1x - t0x) * fy, t0y + (t1y - t0y) * fy);
-}
-
 template<class _Tp, class _Tpw>
 static ALWAYS_INLINE
-void accumulate_cfa_pixel_ca(float px, float py, const float jac_det,
-    const int cfa_cols, const int cfa_rows,
-    const float half_drop, const float half_src_step,
-    const uint8_t * __restrict cfa_base, const size_t cfa_stride,
-    const uint8_t * __restrict wmap_base, const size_t wmap_stride,
-    const int cfa_lut[2][2],
-    const UvPlaneView uv[3],
-    cv::Vec3f & accp,
-    cv::Vec3f & cntrp)
+void accumulate_cfa_channel_row(int width, int c,
+    const CFA_RowChannelBuffers & buf,
+    const uint8_t * const __restrict cfa_base, const size_t cfa_stride,
+    const uint8_t * const __restrict wmap_base, const size_t wmap_stride,
+    float * const __restrict accp,
+    float * const __restrict cntrp)
 {
   constexpr bool has_input_weights = !std::is_void_v<_Tpw>;
 
-  for ( int c = 0; c < 3; ++c ) {
-    const cv::Vec2f d = uv[c].base ? sample_uv_offset(uv[c], px, py) : cv::Vec2f(0,0);
-    const float pcx = px + d[0];
-    const float pcy = py + d[1];
+  const int * const __restrict ix0p = buf.ix0;
+  const int * const __restrict ix1p = buf.ix1;
+  const int * const __restrict iy0p = buf.iy0;
+  const int * const __restrict iy1p = buf.iy1;
+  const float * const __restrict w00p = buf.w00;
+  const float * const __restrict w01p = buf.w01;
+  const float * const __restrict w10p = buf.w10;
+  const float * const __restrict w11p = buf.w11;
 
-    const int sx0 = cvFloor(pcx);
-    const int sy0 = cvFloor(pcy);
-    const int sx1 = sx0 + 1;
-    const int sy1 = sy0 + 1;
+#pragma GCC ivdep
+  for ( int x = 0; x < width; ++x ) {
+    const int ix0 = ix0p[x];
+    const int ix1 = ix1p[x];
+    const int iy0 = iy0p[x];
+    const int iy1 = iy1p[x];
 
-    const float ax0 = pcx - half_src_step;
-    const float ax1 = pcx + half_src_step;
-    const float ay0 = pcy - half_src_step;
-    const float ay1 = pcy + half_src_step;
+    const _Tp * const __restrict src0 = (const _Tp *)(cfa_base + iy0 * cfa_stride);
+    const _Tp * const __restrict src1 = (const _Tp *)(cfa_base + iy1 * cfa_stride);
 
-    const float m00 = float(cfa_lut[sy0 & 1][sx0 & 1] == c);
-    const float m01 = float(cfa_lut[sy0 & 1][sx1 & 1] == c);
-    const float m10 = float(cfa_lut[sy1 & 1][sx0 & 1] == c);
-    const float m11 = float(cfa_lut[sy1 & 1][sx1 & 1] == c);
+    const float v00 = float(src0[ix0]);
+    const float v01 = float(src0[ix1]);
+    const float v10 = float(src1[ix0]);
+    const float v11 = float(src1[ix1]);
 
-    float acc_c = 0.0f;
-    float cnt_c = 0.0f;
+    float w00 = w00p[x];
+    float w01 = w01p[x];
+    float w10 = w10p[x];
+    float w11 = w11p[x];
 
-    if ( CV_LIKELY(unsigned(sx0) < unsigned(cfa_cols - 1) && unsigned(sy0) < unsigned(cfa_rows - 1)) ) {
-      const _Tp * const __restrict src0 = (const _Tp *)(cfa_base + size_t(sy0) * cfa_stride);
-      const _Tp * const __restrict src1 = (const _Tp *)(cfa_base + size_t(sy1) * cfa_stride);
-
-      const float wx0 = std::max(0.0f, std::min(ax1, sx0 + half_drop) - std::max(ax0, sx0 - half_drop));
-      const float wx1 = std::max(0.0f, std::min(ax1, sx1 + half_drop) - std::max(ax0, sx1 - half_drop));
-      const float wy0 = std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop));
-      const float wy1 = std::max(0.0f, std::min(ay1, sy1 + half_drop) - std::max(ay0, sy1 - half_drop));
-
-      float w00 = wy0 * wx0 * jac_det * m00;
-      float w01 = wy0 * wx1 * jac_det * m01;
-      float w10 = wy1 * wx0 * jac_det * m10;
-      float w11 = wy1 * wx1 * jac_det * m11;
-
-      if constexpr ( has_input_weights ) {
-        const _Tpw * const __restrict wm0 = (const _Tpw *)(wmap_base + size_t(sy0) * wmap_stride);
-        const _Tpw * const __restrict wm1 = (const _Tpw *)(wmap_base + size_t(sy1) * wmap_stride);
-        w00 *= wm0[sx0];
-        w01 *= wm0[sx1];
-        w10 *= wm1[sx0];
-        w11 *= wm1[sx1];
-      }
-
-      acc_c = src0[sx0] * w00 + src0[sx1] * w01 + src1[sx0] * w10 + src1[sx1] * w11;
-      cnt_c = w00 + w01 + w10 + w11;
-    }
-    else {
-      const float in_bounds = float((pcx >= -0.5f) & (pcx <= cfa_cols - 0.5f) &
-          (pcy >= -0.5f) & (pcy <= cfa_rows - 0.5f));
-
-      const int ix0 = std::clamp(sx0, 0, cfa_cols - 1);
-      const int iy0 = std::clamp(sy0, 0, cfa_rows - 1);
-      const int ix1 = std::clamp(sx1, 0, cfa_cols - 1);
-      const int iy1 = std::clamp(sy1, 0, cfa_rows - 1);
-
-      const _Tp * const __restrict src0 = (const _Tp *)(cfa_base + size_t(iy0) * cfa_stride);
-      const _Tp * const __restrict src1 = (const _Tp *)(cfa_base + size_t(iy1) * cfa_stride);
-
-      const float wx0 = in_bounds * std::max(0.0f, std::min(ax1, sx0 + half_drop) - std::max(ax0, sx0 - half_drop));
-      const float wx1 = in_bounds * std::max(0.0f, std::min(ax1, sx1 + half_drop) - std::max(ax0, sx1 - half_drop));
-      const float wy0 = in_bounds * std::max(0.0f, std::min(ay1, sy0 + half_drop) - std::max(ay0, sy0 - half_drop));
-      const float wy1 = in_bounds * std::max(0.0f, std::min(ay1, sy1 + half_drop) - std::max(ay0, sy1 - half_drop));
-
-      float w00 = wy0 * wx0 * jac_det * m00;
-      float w01 = wy0 * wx1 * jac_det * m01;
-      float w10 = wy1 * wx0 * jac_det * m10;
-      float w11 = wy1 * wx1 * jac_det * m11;
-
-      if constexpr ( has_input_weights ) {
-        const _Tpw * const __restrict wm0 = (const _Tpw *)(wmap_base + size_t(iy0) * wmap_stride);
-        const _Tpw * const __restrict wm1 = (const _Tpw *)(wmap_base + size_t(iy1) * wmap_stride);
-        w00 *= wm0[ix0];
-        w01 *= wm0[ix1];
-        w10 *= wm1[ix0];
-        w11 *= wm1[ix1];
-      }
-
-      acc_c = src0[ix0] * w00 + src0[ix1] * w01 + src1[ix0] * w10 + src1[ix1] * w11;
-      cnt_c = w00 + w01 + w10 + w11;
+    if constexpr ( has_input_weights ) {
+      const _Tpw * const __restrict wm0 = (const _Tpw *)(wmap_base + iy0 * wmap_stride);
+      const _Tpw * const __restrict wm1 = (const _Tpw *)(wmap_base + iy1 * wmap_stride);
+      w00 *= wm0[ix0];
+      w01 *= wm0[ix1];
+      w10 *= wm1[ix0];
+      w11 *= wm1[ix1];
     }
 
-    accp[c] += acc_c;
-    cntrp[c] += cnt_c;
+    accp[x * 3 + c] += (v00 * w00 + v01 * w01 + v10 * w10 + v11 * w11);
+    cntrp[x * 3 + c] += (w00 + w01 + w10 + w11);
   }
 }
-
-//////////////////////////////////////////////////
 
 } // namespace
 
@@ -368,8 +504,7 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
     const int cfa_lookup[2][2],
     float dropSize,
     float accScale, // ratio of acc pixel size / src pixel size
-    const cv::Point & accTopLeft,
-    const UvPlaneView ca_uv[3] /*= nullptr*/)
+    const cv::Point & accTopLeft)
 {
   constexpr bool has_weights = !std::is_void_v<_Tpw>;
 
@@ -453,10 +588,10 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
   const int x_begin = std::clamp(raw_x_begin, local_x0, local_x1);
   const int x_end = std::clamp(raw_x_end, local_x0, local_x1);
 
-  const int * const __restrict xtab_x0 = xtabs.x0.data();
-  const float * const __restrict xtab_wx0 = xtabs.wx0.data();
-  const float * const __restrict xtab_wx1 = xtabs.wx1.data();
-  const float * const __restrict xtab_wx2 = xtabs.wx2.data();
+  const int * const __restrict xtab_x0 = xtabs.x0;
+  const float * const __restrict xtab_wx0 = xtabs.wx0;
+  const float * const __restrict xtab_wx1 = xtabs.wx1;
+  const float * const __restrict xtab_wx2 = xtabs.wx2;
 
   parallel_for(validRect.y, validRect.y + validRect.height, [=](const auto & range) {
 
@@ -469,19 +604,16 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
     const float half_src_step = 0.5f * src_step;
     const float offset_x = 0.5f * src_step - 0.5f;
     const float offset_y = 0.5f * src_step - 0.5f;
-    const int xbeg = x_begin;
-    const int xend = x_end;
-    const int max_gx = grid_cols - 1;
-    const int max_gy = grid_rows - 1;
+    const int xbeg = x_begin, xend = x_end;
+    const int gxmax = grid_cols - 1, gymax = grid_rows - 1;
 
     // Thread-local row buffers for vectorized B-spline evaluation (SoA)
     const int center_len = std::max(0, xend - xbeg);
-    std::vector<float> buf_px(center_len);
-    std::vector<float> buf_py(center_len);
-    std::vector<float> buf_jac(center_len);
-    float * const __restrict px_buf = buf_px.data();
-    float * const __restrict py_buf = buf_py.data();
-    float * const __restrict jac_buf = buf_jac.data();
+
+    CFA_RowBuffers rbufs(center_len);
+    float * const __restrict px = rbufs.px;
+    float * const __restrict py = rbufs.py;
+    float * const __restrict jac = rbufs.jac;
 
     for ( int acc_y = rbegin(range); acc_y < rend(range); ++acc_y ) {
       const int ly = acc_y - accTopLeft.y;
@@ -490,33 +622,21 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
       cv::Vec3f * __restrict cntrp = (cv::Vec3f *)(cntr_base + acc_y * cntr_stride) + validRect.x;
 
       if ( !rmap_base ) { // no remap
-        if ( ca_uv ) {
-          for ( int lx = local_x0; lx < local_x1; ++lx, ++accp, ++cntrp ) {
-            const float rmap_x = lx * src_step + offset_x;
-            accumulate_cfa_pixel_ca<_Tp, _Tpw>(rmap_x, rmap_y, 1.f, cfa_cols, cfa_rows,
-                half_drop, half_src_step,
-                cfa_base, cfa_stride, wmap_base, wmap_stride,
-                cfa_lut, ca_uv,
-                *accp, *cntrp);
-          }
-        }
-        else {
-          for ( int lx = local_x0; lx < local_x1; ++lx, ++accp, ++cntrp ) {
-            const float rmap_x = lx * src_step + offset_x;
-            accumulate_cfa_pixel<_Tp, _Tpw>(rmap_x, rmap_y, 1.f, cfa_cols, cfa_rows,
-                half_drop, half_src_step,
-                cfa_base, cfa_stride, wmap_base, wmap_stride,
-                cfa_lut,
-                *accp, *cntrp);
-          }
+        for ( int lx = local_x0; lx < local_x1; ++lx, ++accp, ++cntrp ) {
+          const float rmap_x = lx * src_step + offset_x;
+          accumulate_cfa_pixel<_Tp, _Tpw>(rmap_x, rmap_y, 1.f, cfa_cols, cfa_rows,
+              half_drop, half_src_step,
+              cfa_base, cfa_stride, wmap_base, wmap_stride,
+              cfa_lut,
+              *accp, *cntrp);
         }
       }
       else { // Quadratic B-spline interpolation on rmap grid
         const int yc = cvFloor(rmap_y + 0.5f);
         const float dy = rmap_y - yc;// [-0.5, 0.5]
-        const int y0 = std::max(0, std::min(yc - 1, max_gy));
-        const int y1 = std::max(0, std::min(yc, max_gy));
-        const int y2 = std::max(0, std::min(yc + 1, max_gy));
+        const int y0 = std::max(0, std::min(yc - 1, gymax));
+        const int y1 = std::max(0, std::min(yc, gymax));
+        const int y2 = std::max(0, std::min(yc + 1, gymax));
 
         const cv::Vec2f * __restrict rmp0 = (const cv::Vec2f *)(rmap_base + y0 * rmap_stride);
         const cv::Vec2f * __restrict rmp1 = (const cv::Vec2f *)(rmap_base + y1 * rmap_stride);
@@ -527,116 +647,206 @@ static bool _cfa_accumulate_core(cv::InputArray _cfa_image, cv::InputArray weigh
 
         // Left edge with bounds checking
         for ( int lx = local_x0; lx < xbeg; ++lx, ++accp, ++cntrp ) {
-          const int tx0 = xtab_x0[lx];
-          const float twx0 = xtab_wx0[lx];
-          const float twx1 = xtab_wx1[lx];
-          const float twx2 = xtab_wx2[lx];
+          const cv::Vec2f p = eval_bspline_row_edge(lx, gxmax, xtab_x0, xtab_wx0, xtab_wx1, xtab_wx2,
+              rmp0, rmp1, rmp2, wy0, wy1, wy2);
 
-          const int x0 = std::max(0, std::min(tx0, max_gx));
-          const int x1 = std::max(0, std::min(tx0 + 1, max_gx));
-          const int x2 = std::max(0, std::min(tx0 + 2, max_gx));
-
-          const cv::Vec2f v0 = rmp0[x0] * twx0 + rmp0[x1] * twx1 + rmp0[x2] * twx2;
-          const cv::Vec2f v1 = rmp1[x0] * twx0 + rmp1[x1] * twx1 + rmp1[x2] * twx2;
-          const cv::Vec2f v2 = rmp2[x0] * twx0 + rmp2[x1] * twx1 + rmp2[x2] * twx2;
-          const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
-
-          if ( ca_uv ) {
-            accumulate_cfa_pixel_ca<_Tp, _Tpw>(p[0], p[1], 1.f, cfa_cols, cfa_rows,
-                half_drop, half_src_step,
-                cfa_base, cfa_stride,
-                wmap_base, wmap_stride,
-                cfa_lut, ca_uv,
-                *accp, *cntrp);
-          }
-          else {
-            accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], 1.f, cfa_cols, cfa_rows,
-                half_drop, half_src_step,
-                cfa_base, cfa_stride,
-                wmap_base, wmap_stride,
-                cfa_lut,
-                *accp, *cntrp);
-          }
+          accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], 1.f, cfa_cols, cfa_rows,
+              half_drop, half_src_step,
+              cfa_base, cfa_stride,
+              wmap_base, wmap_stride,
+              cfa_lut,
+              *accp, *cntrp);
         }
 
         // Pass 1 (Central zone): Vectorized B-spline + Jacobian evaluation into L1 buffers
-        for ( int i = 0; i < center_len; ++i ) {
-          const int lx = xbeg + i;
-          const int tx0 = xtab_x0[lx];
-          const float twx0 = xtab_wx0[lx];
-          const float twx1 = xtab_wx1[lx];
-          const float twx2 = xtab_wx2[lx];
-
-          const cv::Vec2f * __restrict p0 = rmp0 + tx0;
-          const cv::Vec2f * __restrict p1 = rmp1 + tx0;
-          const cv::Vec2f * __restrict p2 = rmp2 + tx0;
-
-          // Vertical B-spline contraction for the 3 columns
-          const cv::Vec2f q0 = p0[0] * wy0 + p1[0] * wy1 + p2[0] * wy2;
-          const cv::Vec2f q1 = p0[1] * wy0 + p1[1] * wy1 + p2[1] * wy2;
-          const cv::Vec2f q2 = p0[2] * wy0 + p1[2] * wy1 + p2[2] * wy2;
-
-          // Horizontal contraction for final point p
-          const cv::Vec2f p = q0 * twx0 + q1 * twx1 + q2 * twx2;
-
-          // Analytical derivatives (reusing q0, q2 and row differences)
-          const cv::Vec2f d_gx = q2 - q0;
-          const cv::Vec2f d_gy = (p2[0] - p0[0]) * twx0 + (p2[1] - p0[1]) * twx1 + (p2[2] - p0[2]) * twx2;
-
-          px_buf[i] = p[0];
-          py_buf[i] = p[1];
-          jac_buf[i] = 0.25f * std::abs(d_gx[0] * d_gy[1] - d_gx[1] * d_gy[0]);
-        }
+        eval_bspline_row_center(xbeg, center_len,
+            xtab_x0, xtab_wx0, xtab_wx1, xtab_wx2,
+            rmp0, rmp1, rmp2, wy0, wy1, wy2,
+            px, py, jac);
 
         // Pass 2 (Central zone): CFA pixel accumulation from L1 buffers
-        if ( ca_uv ) {
-          for ( int i = 0; i < center_len; ++i, ++accp, ++cntrp ) {
-            accumulate_cfa_pixel_ca<_Tp, _Tpw>(px_buf[i], py_buf[i], jac_buf[i],
-                cfa_cols, cfa_rows, half_drop, half_src_step,
-                cfa_base, cfa_stride, wmap_base, wmap_stride,
-                cfa_lut, ca_uv, *accp, *cntrp);
-          }
-        }
-        else {
-          for ( int i = 0; i < center_len; ++i, ++accp, ++cntrp ) {
-            accumulate_cfa_pixel<_Tp, _Tpw>(px_buf[i], py_buf[i], jac_buf[i],
-                cfa_cols, cfa_rows, half_drop, half_src_step,
-                cfa_base, cfa_stride, wmap_base, wmap_stride,
-                cfa_lut, *accp, *cntrp);
-          }
+        for ( int i = 0; i < center_len; ++i, ++accp, ++cntrp ) {
+          accumulate_cfa_pixel<_Tp, _Tpw>(px[i], py[i], jac[i],
+              cfa_cols, cfa_rows, half_drop, half_src_step,
+              cfa_base, cfa_stride, wmap_base, wmap_stride,
+              cfa_lut, *accp, *cntrp);
         }
 
         // Right edge with bounds checking
         for ( int lx = xend; lx < local_x1; ++lx, ++accp, ++cntrp ) {
-          const int tx0 = xtab_x0[lx];
-          const float twx0 = xtab_wx0[lx];
-          const float twx1 = xtab_wx1[lx];
-          const float twx2 = xtab_wx2[lx];
-          const int x0 = std::max(0, std::min(tx0, max_gx));
-          const int x1 = std::max(0, std::min(tx0 + 1, max_gx));
-          const int x2 = std::max(0, std::min(tx0 + 2, max_gx));
-          const cv::Vec2f v0 = rmp0[x0] * twx0 + rmp0[x1] * twx1 + rmp0[x2] * twx2;
-          const cv::Vec2f v1 = rmp1[x0] * twx0 + rmp1[x1] * twx1 + rmp1[x2] * twx2;
-          const cv::Vec2f v2 = rmp2[x0] * twx0 + rmp2[x1] * twx1 + rmp2[x2] * twx2;
-          const cv::Vec2f p = v0 * wy0 + v1 * wy1 + v2 * wy2;
+          const cv::Vec2f p = eval_bspline_row_edge(lx, gxmax, xtab_x0, xtab_wx0, xtab_wx1, xtab_wx2,
+              rmp0, rmp1, rmp2, wy0, wy1, wy2);
 
-          if ( ca_uv ) {
-            accumulate_cfa_pixel_ca<_Tp, _Tpw>(p[0], p[1], 1.f, cfa_cols, cfa_rows,
-                half_drop, half_src_step,
-                cfa_base, cfa_stride,
-                wmap_base, wmap_stride,
-                cfa_lut, ca_uv,
-                *accp, *cntrp);
-          }
-          else {
-            accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], 1.f, cfa_cols, cfa_rows,
-                half_drop, half_src_step,
-                cfa_base, cfa_stride,
-                wmap_base, wmap_stride,
-                cfa_lut,
-                *accp, *cntrp);
-          }
+          accumulate_cfa_pixel<_Tp, _Tpw>(p[0], p[1], 1.f, cfa_cols, cfa_rows,
+              half_drop, half_src_step,
+              cfa_base, cfa_stride,
+              wmap_base, wmap_stride,
+              cfa_lut,
+              *accp, *cntrp);
         }
+      }
+    }
+  });
+
+  return true;
+}
+
+
+template<class _Tp, class _Tpw>
+static bool _cfa_accumulate_ca_core(cv::InputArray _cfa_image, cv::InputArray weights,
+    cv::InputOutputArray _acc, cv::InputOutputArray _cntr,
+    cv::InputArray _rmap,
+    const int cfa_lookup[2][2],
+    float dropSize,
+    float accScale,
+    const cv::Point & accTopLeft,
+    const cv::Mat2f cuv[3])
+{
+  constexpr bool has_weights = !std::is_void_v<_Tpw>;
+
+  const cv::Mat2f rmap = _rmap.empty() ? cv::Mat2f() : _rmap.getMat();
+  const cv::Size gridSize = rmap.empty() ? _cfa_image.size() : rmap.size();
+  const cv::Size dstSize(cvFloor(gridSize.width * accScale + 1e-4f),
+      cvFloor(gridSize.height * accScale + 1e-4f));
+  if ( dstSize.width <= 0 || dstSize.height <= 0 ) {
+    CF_ERROR("Invalid scaled dstSize (%dx%d)", dstSize.width, dstSize.height);
+    return false;
+  }
+
+  const cv::Rect dstRect(accTopLeft.x, accTopLeft.y, dstSize.width, dstSize.height);
+  const cv::Rect accRect(0, 0, _acc.cols(), _acc.rows());
+  const cv::Rect validRect = dstRect & accRect;
+  if ( validRect.empty() ) {
+    return true;
+  }
+
+  const cv::Mat_<_Tp> cfa_image = _cfa_image.getMat();
+  const uint8_t * const __restrict cfa_base = cfa_image.ptr();
+  const size_t cfa_stride = cfa_image.step;
+
+  const cv::Mat wmap = has_weights ? weights.getMat() : cv::Mat();
+  const uint8_t * const __restrict wmap_base = has_weights ? wmap.ptr() : nullptr;
+  const size_t wmap_stride = has_weights ? wmap.step : 0;
+
+  cv::Mat & acc = _acc.getMatRef();
+  uint8_t * const __restrict acc_base = acc.ptr();
+  const size_t acc_stride = acc.step;
+
+  cv::Mat & cntr = _cntr.getMatRef();
+  uint8_t * const __restrict cntr_base = cntr.ptr();
+  const size_t cntr_stride = cntr.step;
+
+  const uint8_t * const __restrict rmap_base = rmap.empty() ? nullptr : rmap.ptr();
+  const size_t rmap_stride = rmap.empty() ? 0 : rmap.step;
+
+  const uint8_t * cuv_base_arr[3] = {
+      cuv[0].empty() ? nullptr : cuv[0].ptr(),
+      cuv[1].empty() ? nullptr : cuv[1].ptr(),
+      cuv[2].empty() ? nullptr : cuv[2].ptr(),
+  };
+  const size_t cuv_stride_arr[3] = {
+      cuv[0].step,
+      cuv[1].step,
+      cuv[2].step,
+  };
+
+  const int cfa_rows = cfa_image.rows;
+  const int cfa_cols = cfa_image.cols;
+  const int grid_rows = gridSize.height;
+  const int grid_cols = gridSize.width;
+  const float src_step = 1.0f / accScale;
+
+  XTabsSoA xtabs;
+  int raw_x_begin = 0, raw_x_end = dstSize.width;
+  if ( rmap_base ) {
+    generate_xtabs(grid_cols, dstSize.width, src_step, xtabs, raw_x_begin, raw_x_end);
+  }
+
+  const int local_x0 = validRect.x - accTopLeft.x;
+  const int local_x1 = local_x0 + validRect.width;
+  const int row_width = validRect.width;
+  const int x_begin = std::clamp(raw_x_begin, local_x0, local_x1);
+  const int x_end = std::clamp(raw_x_end, local_x0, local_x1);
+
+  const int * const __restrict xtab_x0 = xtabs.x0;
+  const float * const __restrict xtab_wx0 = xtabs.wx0;
+  const float * const __restrict xtab_wx1 = xtabs.wx1;
+  const float * const __restrict xtab_wx2 = xtabs.wx2;
+
+  parallel_for(validRect.y, validRect.y + validRect.height, [=](const auto & range) {
+
+    const int cfa_lut[2][2] = {
+      { cfa_lookup[0][0], cfa_lookup[0][1] },
+      { cfa_lookup[1][0], cfa_lookup[1][1] }
+    };
+
+    const float half_drop = 0.5f * dropSize;
+    const float half_src_step = 0.5f * src_step;
+    const float offset_x = 0.5f * src_step - 0.5f;
+    const float offset_y = 0.5f * src_step - 0.5f;
+    const int xbeg = x_begin, xend = x_end;
+    const int gxmax = grid_cols - 1, gymax = grid_rows - 1;
+
+    CFA_RowChannelBuffers ch_buf(row_width);
+    float * const __restrict ref_px = ch_buf.ref_px;
+    float * const __restrict ref_py = ch_buf.ref_py;
+    float * const __restrict jac = ch_buf.jac;
+
+    const int left_len = xbeg - local_x0;
+    const int center_len = std::max(0, xend - xbeg);
+
+    for ( int acc_y = rbegin(range); acc_y < rend(range); ++acc_y ) {
+      const int ly = acc_y - accTopLeft.y;
+      const float rmap_y = ly * src_step + offset_y;
+      float * const __restrict accp = (float *)(acc_base + acc_y * acc_stride) + validRect.x * 3;
+      float * const __restrict cntrp = (float *)(cntr_base + acc_y * cntr_stride) + validRect.x * 3;
+
+      if ( !rmap_base ) {
+        for ( int i = 0; i < row_width; ++i ) {
+          ref_px[i] = (local_x0 + i) * src_step + offset_x;
+          ref_py[i] = rmap_y;
+        }
+      }
+      else {
+        const int yc = cvFloor(rmap_y + 0.5f);
+        const float dy = rmap_y - yc;
+        const int y0 = std::max(0, std::min(yc - 1, gymax));
+        const int y1 = std::max(0, std::min(yc, gymax));
+        const int y2 = std::max(0, std::min(yc + 1, gymax));
+
+        const cv::Vec2f * __restrict rmp0 = (const cv::Vec2f *)(rmap_base + y0 * rmap_stride);
+        const cv::Vec2f * __restrict rmp1 = (const cv::Vec2f *)(rmap_base + y1 * rmap_stride);
+        const cv::Vec2f * __restrict rmp2 = (const cv::Vec2f *)(rmap_base + y2 * rmap_stride);
+        const float wy0 = 0.5f * (0.5f - dy) * (0.5f - dy);
+        const float wy1 = 0.75f - dy * dy;
+        const float wy2 = 0.5f * (0.5f + dy) * (0.5f + dy);
+
+        for ( int i = 0; i < left_len; ++i ) {
+          const cv::Vec2f p = eval_bspline_row_edge(local_x0 + i, gxmax, xtab_x0, xtab_wx0, xtab_wx1, xtab_wx2, rmp0, rmp1, rmp2, wy0, wy1, wy2);
+          ref_px[i] = p[0];
+          ref_py[i] = p[1];
+        }
+
+        eval_bspline_row_center(xbeg, center_len,
+            xtab_x0, xtab_wx0, xtab_wx1, xtab_wx2,
+            rmp0, rmp1, rmp2, wy0, wy1, wy2,
+            ref_px + left_len, ref_py + left_len, jac + left_len);
+
+        for ( int lx = xend, i = left_len + center_len; lx < local_x1; ++lx, ++i ) {
+          const cv::Vec2f p = eval_bspline_row_edge(lx, gxmax, xtab_x0, xtab_wx0, xtab_wx1, xtab_wx2, rmp0, rmp1, rmp2, wy0, wy1, wy2);
+          ref_px[i] = p[0];
+          ref_py[i] = p[1];
+        }
+      }
+
+      for ( int c = 0; c < 3; ++c ) {
+        prepare_cfa_channel_row(row_width, c, ref_px, ref_py, jac,
+            cfa_cols, cfa_rows, half_drop, half_src_step, cfa_lut,
+            cuv_base_arr[c], cuv_stride_arr[c], ch_buf);
+
+        accumulate_cfa_channel_row<_Tp, _Tpw>(row_width, c,
+            ch_buf, cfa_base, cfa_stride, wmap_base, wmap_stride,
+            accp, cntrp);
       }
     }
   });
@@ -651,12 +861,11 @@ static bool _cfa_accumulate_dispatch_weights(cv::InputArray cfa_image, cv::Input
     const int cfa_lookup[2][2],
     float dropSize,
     float accScale, // ratio of acc pixel size / src pixel size
-    const cv::Point & accTopLeft,
-    const UvPlaneView ca_uv[3] /*= nullptr*/)
+    const cv::Point & accTopLeft)
 {
   if ( weights.empty() ) {
     return _cfa_accumulate_core<_Tp, void>(cfa_image, weights, _acc, _cntr, rmap, cfa_lookup,
-        dropSize, accScale, accTopLeft, ca_uv);
+        dropSize, accScale, accTopLeft);
   }
 
   if ( weights.size() != cfa_image.size() ) {
@@ -668,10 +877,10 @@ static bool _cfa_accumulate_dispatch_weights(cv::InputArray cfa_image, cv::Input
   switch ( weights.type() ) {
     case CV_8UC1:
       return _cfa_accumulate_core<_Tp, uint8_t>(cfa_image, weights, _acc, _cntr, rmap, cfa_lookup,
-          dropSize, accScale, accTopLeft, ca_uv);
+          dropSize, accScale, accTopLeft);
     case CV_32FC1:
       return _cfa_accumulate_core<_Tp, float>(cfa_image, weights, _acc, _cntr, rmap, cfa_lookup,
-          dropSize, accScale, accTopLeft, ca_uv);
+          dropSize, accScale, accTopLeft);
     default:
       break;
   }
@@ -681,15 +890,51 @@ static bool _cfa_accumulate_dispatch_weights(cv::InputArray cfa_image, cv::Input
 }
 
 
+template<class _Tp>
+static bool _cfa_accumulate_ca_dispatch_weights(cv::InputArray cfa_image, cv::InputArray weights,
+    cv::InputOutputArray _acc, cv::InputOutputArray _cntr,
+    cv::InputArray rmap,
+    const int cfa_lookup[2][2],
+    float dropSize,
+    float accScale,
+    const cv::Point & accTopLeft,
+    const cv::Mat2f cuv[3])
+{
+  if ( weights.empty() ) {
+    return _cfa_accumulate_ca_core<_Tp, void>(cfa_image, weights, _acc, _cntr, rmap, cfa_lookup,
+        dropSize, accScale, accTopLeft, cuv);
+  }
+
+  if ( weights.size() != cfa_image.size() || weights.channels() != 1 ) {
+    CF_ERROR("Invalid weights size (%dx%d) or channels (%d) for cfa_image (%dx%d)",
+        weights.cols(), weights.rows(), weights.channels(),
+        cfa_image.cols(), cfa_image.rows());
+    return false;
+  }
+
+  switch ( weights.type() ) {
+    case CV_8UC1:
+      return _cfa_accumulate_ca_core<_Tp, uint8_t>(cfa_image, weights, _acc, _cntr, rmap, cfa_lookup,
+          dropSize, accScale, accTopLeft, cuv);
+    case CV_32FC1:
+      return _cfa_accumulate_ca_core<_Tp, float>(cfa_image, weights, _acc, _cntr, rmap, cfa_lookup,
+          dropSize, accScale, accTopLeft, cuv);
+    default:
+      break;
+  }
+
+  CF_ERROR("Not supported weights type=%d in cfa_drizzle_accumulate (expected CV_8UC1 or CV_32FC1)", weights.type());
+  return false;
+}
 
 bool cfa_drizzle_accumulate(cv::InputArray cfa_image, cv::InputArray weights,
     cv::InputOutputArray _acc, cv::InputOutputArray _cntr,
     cv::InputArray _rmap,
     const int cfa_lut[2][2],
     double dropSize,
-    double accScale, // ratio of acc pixel size / src pixel size
+    double accScale,
     const cv::Point & accTopleft,
-    const cv::Mat2f uv[3])
+    const cv::Mat2f cuv[3])
 {
   INSTRUMENT_REGION("");
 
@@ -706,43 +951,54 @@ bool cfa_drizzle_accumulate(cv::InputArray cfa_image, cv::InputArray weights,
   }
 
   if ( _acc.type() != CV_32FC3 ) {
-    CF_ERROR("Bad acc image type: must be CV_8FC3");
+    CF_ERROR("Bad acc image type: must be CV_32FC3");
     return false;
   }
 
   if ( _cntr.type() != CV_32FC3 ) {
-    CF_ERROR("Bad cntr image type: must be CV_8FC3");
+    CF_ERROR("Bad cntr image type: must be CV_32FC3");
     return false;
   }
 
-  if( !_rmap.empty() && _rmap.type() != CV_32FC2 ) {
+  if ( !_rmap.empty() && _rmap.type() != CV_32FC2 ) {
     CF_ERROR("Bad rmap type=%d. Must be CV_32FC2", _rmap.type());
     return false;
   }
 
-  if ( !uv ) {
+  if ( accScale < 1.0 ) {
+    CF_ERROR("Downscaling is not supported in 2x2 CFA drizzle (accScale=%f < 1.0)", accScale);
+    return false;
+  }
+
+  const cv::Size cfaSize = cfa_image.size();
+  bool have_cuv = false;
+  if ( cuv ) {
+    for ( int c = 0; c < 3; ++c ) {
+      if ( !cuv[c].empty() ) {
+        have_cuv = true;
+        if ( cuv[c].size() != cfaSize ) {
+          CF_ERROR("uv[c=%d] size %dx%d must match cfa_image size %dx%d", c,
+              cuv[c].cols, cuv[c].rows, cfaSize.width, cfaSize.height);
+          return false;
+        }
+      }
+    }
+  }
+
+  if ( !have_cuv ) {
     CV_DISPATCH(cfa_image.depth(), _cfa_accumulate_dispatch_weights,
         cfa_image, weights, _acc, _cntr, _rmap, cfa_lut,
-        float(dropSize),  float(accScale), accTopleft,
-        nullptr);
+        float(dropSize), float(accScale), accTopleft);
   }
   else {
-    const UvPlaneView ca_uv[3] = {
-        {uv[0].empty() ? nullptr : uv[0].ptr(), uv[0].step, uv[0].cols, uv[0].rows},
-        {uv[1].empty() ? nullptr : uv[1].ptr(), uv[1].step, uv[1].cols, uv[1].rows},
-        {uv[2].empty() ? nullptr : uv[2].ptr(), uv[2].step, uv[2].cols, uv[2].rows},
-    };
-
-    CV_DISPATCH(cfa_image.depth(), _cfa_accumulate_dispatch_weights,
+    CV_DISPATCH(cfa_image.depth(), _cfa_accumulate_ca_dispatch_weights,
         cfa_image, weights, _acc, _cntr, _rmap, cfa_lut,
-        float(dropSize),  float(accScale), accTopleft,
-        ca_uv);
+        float(dropSize), float(accScale), accTopleft, cuv);
   }
 
   CF_ERROR("APP BUG: BAD cfa_image.depth()=%d encountered in cfa_accumulate()", cfa_image.depth());
   return false;
 }
-
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////
 

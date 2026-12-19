@@ -130,34 +130,24 @@ inline cv::Size unscale_size(const cv::Size & size, DRIZZLE_SCALE scale)
 * @param src              Source frame.
 * @param weights          Optional weights (CV_8U or CV_32F). If empty() and !rmap.empty(),
 *                         a CV_8U validity mask is generated (255 for valid pixels, 0 for invalid).
-* @param rmap             CV_32FC2 displacement map, or empty().
+* @param rmap             CV_32FC2 reference remap for all channels and weights, or empty().
 * @param scale            Grid scaling factor.
 * @param interpolation    OpenCV interpolation method (cv::INTER_LINEAR, cv::INTER_CUBIC, etc.).
 * @param validROI         Region of interest (ROI) in scaled grid coordinates.
 *                         If validROI.empty(), the entire gridSize area is used.
 * @param remapped_src     Output warped image.
 * @param remapped_weights Output warped weights or validity mask.
-* @param scratch_rmap     Temporary buffer for upscaleRemap (to avoid reallocations).
+* @param cuv[]            Array of chromatic aberration corrections of size src.channes()
 **/
-bool scaled_remap(cv::InputArray src,
-    cv::InputArray weights,
-    cv::InputArray rmap,
-    DRIZZLE_SCALE scale,
-    int interpolation,
-    const cv::Rect & validROI,
-    cv::OutputArray remapped_src,
-    cv::OutputArray remapped_weights,
-    cv::Mat2f & scratch_rmap);
 
-bool scaled_remap(cv::InputArray src,
-    cv::InputArray weights,
+bool scaled_remap(cv::InputArray src, cv::InputArray weights,
     cv::InputArray rmap,
     DRIZZLE_SCALE scale,
     int interpolation,
     const cv::Rect & validROI,
     cv::OutputArray remapped_src,
     cv::OutputArray remapped_weights,
-    cv::Mat2f & scratch_rmap,
-    const cv::Mat2f uv[/*src.channes()*/]);
+    const cv::Mat2f cuv[/*src.channels()*/]);
+
 
 #endif /* __scaled_remap_h__ */

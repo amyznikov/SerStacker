@@ -10,7 +10,7 @@
 
 #pragma once
 #ifndef __bilinear_splatting_h__
-#define __bilinear_platting_h__
+#define __bilinear_splatting_h__
 
 #include <opencv2/opencv.hpp>
 

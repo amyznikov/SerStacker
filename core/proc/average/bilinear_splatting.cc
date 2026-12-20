@@ -62,9 +62,9 @@ struct RowBuffers
 {
   std::unique_ptr<float[]> fbuf;
 
-  float * px = nullptr;
-  float * py = nullptr;
-  float * jac = nullptr;
+  float * __restrict px = nullptr;
+  float * __restrict py = nullptr;
+  float * __restrict jac = nullptr;
 
   explicit RowBuffers(size_t n)
   {
@@ -445,174 +445,82 @@ void accumulate_pixel(float px, float py, const float jac_det,
   const int ix = cvFloor(px);
   const int iy = cvFloor(py);
 
-  if ( ix < -1 || iy < -1 || ix >= src_cols || iy >= src_rows ) {
-    return;
-  }
+  // Boundary validity check
+  if( CV_LIKELY((ix >= 0) & (ix + 1 < src_cols) & (iy >= 0) & (iy + 1 < src_rows) ) ) {
 
-  const float tx = px - float(ix);
-  const float ty = py - float(iy);
+    // Overlapped pixel fractions
+    const float tx = px - float(ix);
+    const float ty = py - float(iy);
+    const float kx1 = tx, kx0 = (1.0f - tx);
+    const float ky1 = jac_det * ty, ky0 = jac_det * (1.0f - ty);
 
-  const float w11 = tx * ty;
-  const float w10 = tx - w11;
-  const float w01 = ty - w11;
-  const float w00 = 1.0f - tx - w01;
+    // Overlapped areas
+    const float k00 = ky0 * kx0;
+    const float k01 = ky0 * kx1;
+    const float k10 = ky1 * kx0;
+    const float k11 = ky1 * kx1;
 
-  // Fast path for МОНО
-  if constexpr ( src_channels == 1 ) {
-    if ( CV_LIKELY(ix >= 0 && iy >= 0 && ix < src_cols - 1 && iy < src_rows - 1) ) {
-      const _Tp * __restrict s0 = (const _Tp *)(src_base + (iy + 0) * src_stride) + ix;
-      const _Tp * __restrict s1 = (const _Tp *)(src_base + (iy + 1) * src_stride) + ix;
+    // Clamp src image bounds
+    const int ix0 = std::clamp(ix, 0, src_cols - 1);
+    const int ix1 = std::clamp(ix + 1, 0, src_cols - 1);
+    const int iy0 = std::clamp(iy, 0, src_rows - 1);
+    const int iy1 = std::clamp(iy + 1, 0, src_rows - 1);
 
-      if constexpr ( !has_input_weights ) {
-        accp[0] += (float(s0[0]) * w00 + float(s0[1]) * w10 + float(s1[0]) * w01 + float(s1[1]) * w11) * jac_det;
-        cntrp[0] += jac_det;
+    const _Tp * __restrict s0 = (const _Tp*) (src_base + iy0 * src_stride);
+    const _Tp * __restrict s1 = (const _Tp*) (src_base + iy1 * src_stride);
+    const _Tp * __restrict s00 = s0 + ix0 * src_channels;
+    const _Tp * __restrict s01 = s0 + ix1 * src_channels;
+    const _Tp * __restrict s10 = s1 + ix0 * src_channels;
+    const _Tp * __restrict s11 = s1 + ix1 * src_channels;
+
+    if constexpr ( !has_input_weights ) {
+#pragma GCC ivdep
+      for( int ch = 0; ch < src_channels; ++ch ) {
+        accp[ch] += k00 * float(s00[ch]) + k01 * float(s01[ch]) + k10 * float(s10[ch]) + k11 * float(s11[ch]);
+      }
+
+      const float wsum = k00 + k01 + k10 + k11;
+      if constexpr ( !_PerChannelCounter ) {
+        cntrp[0] += wsum;
       }
       else {
-        const _Tpw * __restrict w0 = (const _Tpw *)(wmap_base + (iy + 0) * wmap_stride) + ix;
-        const _Tpw * __restrict w1 = (const _Tpw *)(wmap_base + (iy + 1) * wmap_stride) + ix;
-
-        const float cw00 = w0[0] * w00, cw10 = w0[1] * w10;
-        const float cw01 = w1[0] * w01, cw11 = w1[1] * w11;
-        accp[0] += (float(s0[0]) * cw00 + float(s0[1]) * cw10 + float(s1[0]) * cw01 + float(s1[1]) * cw11) * jac_det;
-        cntrp[0] += (cw00 + cw10 + cw01 + cw11) * jac_det;
+#pragma GCC ivdep
+        for( int ch = 0; ch < src_channels; ++ch ) {
+          cntrp[ch] += wsum;
+        }
       }
-      return;
     }
-  }
-  // Fast SIMD path for BGR
-  else if constexpr ( src_channels == 3 ) {
-    if ( CV_LIKELY(ix >= 0 && iy >= 0 && ix < src_cols - 2 && iy < src_rows - 1) ) {
-      const _Tp * __restrict s0 = (const _Tp *)(src_base + (iy + 0) * src_stride) + ix * 3;
-      const _Tp * __restrict s1 = (const _Tp *)(src_base + (iy + 1) * src_stride) + ix * 3;
+    else {
+      constexpr int wstep = _PerChannelCounter ? src_channels : 1;
 
-      const cv::v_float32x4 p00 = load_pixel_as_f32x4(s0);
-      const cv::v_float32x4 p10 = load_pixel_as_f32x4(s0 + 3);
-      const cv::v_float32x4 p01 = load_pixel_as_f32x4(s1);
-      const cv::v_float32x4 p11 = load_pixel_as_f32x4(s1 + 3);
+      const _Tpw * __restrict wm0 = (const _Tpw*) (wmap_base + iy0 * wmap_stride);
+      const _Tpw * __restrict wm1 = (const _Tpw*) (wmap_base + iy1 * wmap_stride);
+      const _Tpw * __restrict wm00 = wm0 + ix0 * wstep;
+      const _Tpw * __restrict wm01 = wm0 + ix1 * wstep;
+      const _Tpw * __restrict wm10 = wm1 + ix0 * wstep;
+      const _Tpw * __restrict wm11 = wm1 + ix1 * wstep;
 
-      if constexpr ( !has_input_weights ) {
-        cv::v_float32x4 v_acc = cv::v_mul(p00, cv::vx_setall_f32(w00));
-        v_acc = cv::v_muladd(p10, cv::vx_setall_f32(w10), v_acc);
-        v_acc = cv::v_muladd(p01, cv::vx_setall_f32(w01), v_acc);
-        v_acc = cv::v_muladd(p11, cv::vx_setall_f32(w11), v_acc);
-        v_acc = cv::v_mul(v_acc, cv::vx_setall_f32(jac_det));
-
-        float tmp[4];
-        cv::v_store(tmp, v_acc);
-        accp[0] += tmp[0];
-        accp[1] += tmp[1];
-        accp[2] += tmp[2];
-
-        if constexpr ( !_PerChannelCounter ) {
-          cntrp[0] += jac_det;
-        }
-        else {
-          cntrp[0] += jac_det;
-          cntrp[1] += jac_det;
-          cntrp[2] += jac_det;
-        }
-      }
-      else {
-        const int wstep = _PerChannelCounter ? 3 : 1;
-        const _Tpw * __restrict w0 = (const _Tpw *)(wmap_base + (iy + 0) * wmap_stride) + ix * wstep;
-        const _Tpw * __restrict w1 = (const _Tpw *)(wmap_base + (iy + 1) * wmap_stride) + ix * wstep;
-
-        cv::v_float32x4 cw00, cw10, cw01, cw11;
-        if constexpr ( _PerChannelCounter ) {
-          cw00 = cv::v_mul(load_pixel_as_f32x4(w0), cv::vx_setall_f32(w00));
-          cw10 = cv::v_mul(load_pixel_as_f32x4(w0 + 3), cv::vx_setall_f32(w10));
-          cw01 = cv::v_mul(load_pixel_as_f32x4(w1), cv::vx_setall_f32(w01));
-          cw11 = cv::v_mul(load_pixel_as_f32x4(w1 + 3), cv::vx_setall_f32(w11));
-        }
-        else {
-          cw00 = cv::vx_setall_f32(float(w0[0]) * w00);
-          cw10 = cv::vx_setall_f32(float(w0[1]) * w10);
-          cw01 = cv::vx_setall_f32(float(w1[0]) * w01);
-          cw11 = cv::vx_setall_f32(float(w1[1]) * w11);
-        }
-
-        const cv::v_float32x4 v_jac = cv::vx_setall_f32(jac_det);
-        cv::v_float32x4 v_acc = cv::v_mul(p00, cw00);
-        v_acc = cv::v_muladd(p10, cw10, v_acc);
-        v_acc = cv::v_muladd(p01, cw01, v_acc);
-        v_acc = cv::v_muladd(p11, cw11, v_acc);
-        v_acc = cv::v_mul(v_acc, v_jac);
-
-        float tmp_acc[4];
-        cv::v_store(tmp_acc, v_acc);
-        accp[0] += tmp_acc[0];
-        accp[1] += tmp_acc[1];
-        accp[2] += tmp_acc[2];
-
-        const cv::v_float32x4 v_wsum = cv::v_mul(
-            cv::v_add(cv::v_add(cw00, cw10), cv::v_add(cw01, cw11)), v_jac);
-
-        if constexpr ( _PerChannelCounter ) {
-          float tmp_w[4];
-          cv::v_store(tmp_w, v_wsum);
-          cntrp[0] += tmp_w[0];
-          cntrp[1] += tmp_w[1];
-          cntrp[2] += tmp_w[2];
-        }
-        else {
-          cntrp[0] += cv::v_get0(v_wsum);
-        }
-      }
-      return;
-    }
-  }
-
-  // Slow  generic path for edges and 2 or 4 channels
-  const float kw[2][2] = {
-    { w00 * jac_det, w10 * jac_det },
-    { w01 * jac_det, w11 * jac_det }
-  };
-
-  for ( int r = 0; r < 2; ++r ) {
-    const int sy = iy + r;
-    if ( sy < 0 || sy >= src_rows ) {
-      continue;
-    }
-
-    const _Tp * __restrict srow = (const _Tp *)(src_base + sy * src_stride);
-    const _Tpw * __restrict wrow = has_input_weights ? (const _Tpw *)(wmap_base + sy * wmap_stride) : nullptr;
-
-    for ( int c = 0; c < 2; ++c ) {
-      const int sx = ix + c;
-      if ( sx < 0 || sx >= src_cols ) {
-        continue;
-      }
-
-      const float k = kw[r][c];
-      const _Tp * __restrict sp = srow + sx * src_channels;
-
-      if constexpr ( !has_input_weights ) {
-        for ( int ch = 0; ch < src_channels; ++ch ) {
-          accp[ch] += float(sp[ch]) * k;
-        }
-        if constexpr ( _PerChannelCounter ) {
-          for ( int ch = 0; ch < src_channels; ++ch ) {
-            cntrp[ch] += k;
-          }
-        }
-        else {
-          cntrp[0] += k;
-        }
-      }
-      else if constexpr ( _PerChannelCounter ) {
-        const _Tpw * __restrict wp = wrow + sx * src_channels;
-        for ( int ch = 0; ch < src_channels; ++ch ) {
-          const float w = float(wp[ch]) * k;
-          accp[ch] += float(sp[ch]) * w;
-          cntrp[ch] += w;
+      if constexpr ( !_PerChannelCounter ) {
+        const float w00 = k00 * float(wm00[0]);
+        const float w01 = k01 * float(wm01[0]);
+        const float w10 = k10 * float(wm10[0]);
+        const float w11 = k11 * float(wm11[0]);
+        cntrp[0] += w00 + w01 + w10 + w11;
+#pragma GCC ivdep
+        for( int ch = 0; ch < src_channels; ++ch ) {
+          accp[ch] += w00 * float(s00[ch]) + w01 * float(s01[ch]) + w10 * float(s10[ch]) + w11 * float(s11[ch]);
         }
       }
       else {
-        const float w = float(wrow[sx]) * k;
-        for ( int ch = 0; ch < src_channels; ++ch ) {
-          accp[ch] += float(sp[ch]) * w;
+#pragma GCC ivdep
+        for( int ch = 0; ch < src_channels; ++ch ) {
+          const float w00 = k00 * float(wm00[ch]);
+          const float w01 = k01 * float(wm01[ch]);
+          const float w10 = k10 * float(wm10[ch]);
+          const float w11 = k11 * float(wm11[ch]);
+          accp[ch] += w00 * float(s00[ch]) + w01 * float(s01[ch]) + w10 * float(s10[ch]) + w11 * float(s11[ch]);
+          cntrp[ch] += w00 + w01 + w10 + w11;
         }
-        cntrp[0] += w;
       }
     }
   }
@@ -716,6 +624,7 @@ static bool _splatting_core(cv::InputArray _src_image, cv::InputArray weights,
       float * __restrict cntrp = (float *)(cntr_base + acc_y * cntr_stride) + accValidRect.x * cstep;
 
       if ( !rmap_base ) { // no remap
+        #pragma GCC ivdep
         for ( int lx = local_x0; lx < local_x1; ++lx, accp += cn, cntrp += cstep ) {
           const float rmap_x = lx * src_step + offset_x;
           accumulate_pixel<_Tp, _Tpw, _PerChannelCounter, src_channels>(rmap_x, rmap_y, 1.f,
@@ -741,7 +650,9 @@ static bool _splatting_core(cv::InputArray _src_image, cv::InputArray weights,
         const float wy1 = 0.75f - dy * dy;
         const float wy2 = 0.5f * (0.5f + dy) * (0.5f + dy);
 
+#if 0
         // Left edge with bounds checking
+        #pragma GCC ivdep
         for ( int lx = local_x0; lx < xbeg; ++lx, accp += cn, cntrp += cstep ) {
           const cv::Vec2f p = eval_bspline_row_edge(lx, gxmax, xtab_x0, xtab_wx0, xtab_wx1, xtab_wx2,
               rmp0, rmp1, rmp2, wy0, wy1, wy2);
@@ -752,6 +663,7 @@ static bool _splatting_core(cv::InputArray _src_image, cv::InputArray weights,
               wmap_base, wmap_stride,
               accp, cntrp);
         }
+#endif
 
         // Pass 1 (Central zone): Vectorized B-spline + Jacobian evaluation into L1 buffers
         eval_bspline_row_center(xbeg, center_len,
@@ -760,6 +672,7 @@ static bool _splatting_core(cv::InputArray _src_image, cv::InputArray weights,
             px, py, jac);
 
         // Pass 2 (Central zone): Pixel accumulation from L1 buffers
+        #pragma GCC ivdep
         for ( int i = 0; i < center_len; ++i, accp += cn, cntrp += cstep ) {
           accumulate_pixel<_Tp, _Tpw, _PerChannelCounter, src_channels>(px[i], py[i], jac[i],
               src_cols, src_rows,
@@ -768,7 +681,9 @@ static bool _splatting_core(cv::InputArray _src_image, cv::InputArray weights,
               accp, cntrp);
         }
 
+#if 0
         // Right edge with bounds checking
+        #pragma GCC ivdep
         for ( int lx = xend; lx < local_x1; ++lx, accp += cn, cntrp += cstep ) {
           const cv::Vec2f p = eval_bspline_row_edge(lx, gxmax, xtab_x0, xtab_wx0, xtab_wx1, xtab_wx2,
               rmp0, rmp1, rmp2, wy0, wy1, wy2);
@@ -779,7 +694,7 @@ static bool _splatting_core(cv::InputArray _src_image, cv::InputArray weights,
               wmap_base, wmap_stride,
               accp, cntrp);
         }
-
+#endif
       }
     }
   });

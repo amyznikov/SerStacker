@@ -24,20 +24,24 @@ public:
   bool process(cv::InputOutputArray image, cv::InputOutputArray mask = cv::noArray()) final;
   static void getcontrols(c_control_list & ctls, const ctlbind_context & ctx);
 
+  void set_publish_uv(bool v);
+  bool publish_uv() const;
+
 protected:
   bool copy_transfrom_parameters_to_clipboard();
   bool paste_transfrom_parameters_from_clipboard();
-  bool publish_uv();
-  bool unpublish_uv();
+
+  void do_publish_uv();
+  void do_unpublish_uv();
 
 protected:
   c_align_color_channels _algorithm;
   c_align_color_channels_options _opts;
+  bool _reestimated = true;
 
   int referenceChannel = 1;
-  bool estimate = true;
-
-
+  bool _estimate = true;
+  bool _publish_uv = false;
 };
 
 #endif /* __c_align_color_channels_routine_h__ */

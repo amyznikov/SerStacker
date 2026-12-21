@@ -49,7 +49,7 @@ public:
   typedef c_align_color_channels this_class;
 
   const c_image_transform::sptr & computed_transform(int channel_index) const;
-  const std::vector<c_image_transform::sptr> & computed_transforms() const;
+  const c_image_transform::sptr  * computed_transforms() const;
   IMAGE_MOTION_TYPE estimated_motion_type() const;
 
   bool estimate(cv::InputArray src, cv::InputArray srcmask,
@@ -58,27 +58,37 @@ public:
 
   bool apply(cv::InputArray src, cv::InputArray srcmask,
       const c_align_color_channels_options & opts,
-      cv::OutputArray dst, cv::OutputArray dstmask) const;
+      cv::OutputArray dst, cv::OutputArray dstmask);
 
   bool setImageTransforms(IMAGE_MOTION_TYPE motionType,
       const c_image_transform_params opts[4]);
 
-  const std::vector<cv::Mat2f> & rmaps() const
+  const cv::Mat2f * rmaps() const
   {
     return _remaps;
   }
 
+  cv::Size last_image_size() const
+  {
+    return _last_image_size;
+  }
+
+  bool update_remaps(cv::Size imageSize = cv::Size());
+
 protected:
+  void clear_remaps();
+  void clear_image_transforms();
   void remap(cv::InputArray src, cv::OutputArray dst,
       const c_align_color_channels_options & opts,
       int channel, int interpolation, int borderMode = cv::BORDER_CONSTANT,
       const cv::Scalar & borderValue = cv::Scalar()) const;
 
 protected:
-  std::vector<c_image_transform::sptr> _image_transforms;
-  mutable std::vector<cv::Mat2f> _remaps;
-  mutable cv::Mat1b _precomputed_frame_mask;
-  mutable cv::Mat1b _dynamic_dummy;
+  c_image_transform::sptr _image_transforms[4];
+  cv::Mat2f _remaps[4];
+  cv::Mat1b _precomputed_frame_mask;
+  cv::Mat1b _dynamic_dummy;
+  cv::Size _last_image_size;
 
   IMAGE_MOTION_TYPE _estimated_motion_type = IMAGE_MOTION_UNKNOWN;
 };

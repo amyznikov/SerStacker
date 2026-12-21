@@ -17,7 +17,7 @@ const c_image_transform::sptr & c_align_color_channels::computed_transform(int c
   return _image_transforms[channel_index];
 }
 
-const std::vector<c_image_transform::sptr> & c_align_color_channels::computed_transforms() const
+const c_image_transform::sptr  * c_align_color_channels::computed_transforms() const
 {
   return _image_transforms;
 }
@@ -27,13 +27,27 @@ IMAGE_MOTION_TYPE c_align_color_channels::estimated_motion_type() const
   return _estimated_motion_type;
 }
 
+void c_align_color_channels::clear_remaps()
+{
+  for ( int i = 0; i < 4; ++i ) {
+    _remaps[i].release();
+  }
+}
+
+void c_align_color_channels::clear_image_transforms()
+{
+  for ( int i = 0; i < 4; ++i ) {
+    _image_transforms[i].reset();
+    _remaps[i].release();
+  }
+}
+
 bool c_align_color_channels::setImageTransforms(IMAGE_MOTION_TYPE motionType,
     const c_image_transform_params opts[4])
 {
-  _estimated_motion_type = motionType;
+  clear_image_transforms();
 
-  _remaps.clear(), _remaps.resize(4);
-  _image_transforms.clear(), _image_transforms.resize(4);
+  _estimated_motion_type = motionType;
   for( int i = 0; i < 4; ++i ) {
     if( opts[i].motionType == motionType && !opts[i].params.empty() ) {
       _image_transforms[i] = create_image_transform(opts[i]);
@@ -60,9 +74,11 @@ bool c_align_color_channels::estimate(cv::InputArray _src, cv::InputArray _srcma
 {
   const int cn = _src.channels();
   if( cn < 2 ) {
-    CF_ERROR("Multi-channel image required for transfrom estimation");
+    CF_ERROR("Multi-channel image required for transform estimation");
     return false;
   }
+
+  _last_image_size = cv::Size();
 
   if( reference_channel_index < 0 || reference_channel_index >= cn ) {
     reference_channel_index = cn / 2;
@@ -107,33 +123,19 @@ bool c_align_color_channels::estimate(cv::InputArray _src, cv::InputArray _srcma
     }
   }
 
-  _estimated_motion_type = opts.motion_type;
-  _remaps.clear();
-  _image_transforms.clear();
-  _image_transforms.resize(4);
-
-  _remaps.resize(4);
-
   const cv::Vec2f Cref(reference_channel.cols / 2, reference_channel.rows / 2);
 
-  for( int i = 0; i < 4; ++i ) {
-    if ( i == reference_channel_index ) {
-      _image_transforms[i].reset();
-    }
-    else {
+  _estimated_motion_type = opts.motion_type;
+
+  clear_image_transforms();
+  for( int i = 0; i < cn; ++i ) {
+    if ( i != reference_channel_index ) {
       _image_transforms[i] = create_image_transform(opts.motion_type);
       _image_transforms[i]->set_reference_point(Cref);
     }
   }
 
   c_ecch ecch(opts.ecch);
-  //  ecch.set_maxlevel(opts.max_level);
-  //  ecch.set_interpolation(opts.interpolation);
-  //  ecch.set_update_step_scale(opts.update_step_scale);
-  //  ecch.set_reference_smooth_sigma(opts.smooth_sigma);
-  //  ecch.set_input_smooth_sigma(opts.smooth_sigma);
-  //  ecch.set_max_iterations(opts.max_iterations);
-  //  ecch.set_epsx(opts.eps);
 
   if( !ecch.set_reference_image(reference_channel, reference_mask) ) {
     CF_ERROR("ecc.set_reference_image() fails");
@@ -151,32 +153,59 @@ bool c_align_color_channels::estimate(cv::InputArray _src, cv::InputArray _srcma
     }
   }
 
+  _last_image_size = _src.size();
   return true;
 }
 
-bool c_align_color_channels::apply(cv::InputArray _src, cv::InputArray _srcmask,
-    const c_align_color_channels_options & opts,
-    cv::OutputArray _dst, cv::OutputArray _dstmask) const
+bool c_align_color_channels::update_remaps(cv::Size imageSize)
 {
-  const int cn = _src.channels();
-  if ( _image_transforms.size() < cn ) {
-    CF_ERROR("Image transfrom was not estimated. Call c_align_color_channels::estimate() first");
+  if ( imageSize.empty() ) {
+    imageSize = _last_image_size;
+  }
+  else {
+    _last_image_size = imageSize;
+  }
+
+  if ( imageSize.empty() ) {
+    CF_ERROR("Empty image size");
+    clear_remaps();
     return false;
   }
 
-  const cv::Size imageSize = _src.size();
-  const int mask_depth = _srcmask.empty() ? CV_8U : _srcmask.depth();
-  std::vector<cv::Mat> channels;
-
-  if( _remaps.size() != 4 ) {
-    _remaps.clear(), _remaps.resize(4);
-  }
-  for( int i = 0; i < cn; ++i ) {
-    if( _image_transforms[i] && _remaps[i].size() != imageSize ) {
-      _image_transforms[i]->create_remap(imageSize, _remaps[i]);
+  int num_nonzero_transfroms = 0;
+  int num_updated = 0;
+  for ( int i = 0; i < 4; ++i ) {
+    if( !_image_transforms[i] ) {
+      _remaps[i].release();
+    }
+    else {
+      ++num_nonzero_transfroms;
+      if ( _remaps[i].size() != imageSize ) {
+        _image_transforms[i]->create_remap(imageSize, _remaps[i]);
+        ++num_updated;
+      }
     }
   }
 
+  CF_DEBUG("num_nonzero_transfroms=%d num_updated=%d", num_nonzero_transfroms, num_updated);
+  return true;
+}
+
+
+bool c_align_color_channels::apply(cv::InputArray _src, cv::InputArray _srcmask,
+    const c_align_color_channels_options & opts,
+    cv::OutputArray _dst, cv::OutputArray _dstmask)
+{
+  const int cn = _src.channels();
+  const cv::Size imageSize = _src.size();
+
+  if ( !update_remaps(imageSize) ) {
+    CF_ERROR("update_remaps() fails");
+    return false;
+  }
+
+  const int mask_depth = _srcmask.empty() ? CV_8U : _srcmask.depth();
+  std::vector<cv::Mat> channels;
   cv::split(_src, channels);
 
   const bool is_realtime_mask = (_srcmask.empty() || mask_depth == CV_8U);

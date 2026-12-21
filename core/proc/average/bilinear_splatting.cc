@@ -188,9 +188,9 @@ void prepare_bilinear_channel_row(int width,
       const float rpy = ref_py[x];
       const int lx = std::clamp(int(std::floor(rpx + 0.5f)), 0, sxmax);
       const int ly = std::clamp(int(std::floor(rpy + 0.5f)), 0, symax);
-      const cv::Vec2f dc = ((const cv::Vec2f *)(cuv_base + ly * cuv_stride))[lx];
-      tpx[x] = rpx + dc[0];
-      tpy[x] = rpy + dc[1];
+      const cv::Vec2f uv = ((const cv::Vec2f *)(cuv_base + ly * cuv_stride))[lx];
+      tpx[x] = rpx + uv[0];
+      tpy[x] = rpy + uv[1];
     }
   }
 
@@ -260,6 +260,9 @@ void accumulate_bilinear_channel_row(int c, int wmap_channels, int width,
   if constexpr ( !has_input_weights ) {
     #pragma GCC ivdep
     for ( int x = 0; x < width; ++x ) {
+      // const float acc = accp[x * src_channels + c];
+      // const float cntr = cntrp[x * src_channels + c];
+
       const int ix0 = ixp0[x], ix1 = ixp1[x];
       const int iy0 = iyp0[x], iy1 = iyp1[x];
 
@@ -273,11 +276,16 @@ void accumulate_bilinear_channel_row(int c, int wmap_channels, int width,
 
       accp[x * src_channels + c] += s00 * w00 + s01 * w01 + s10 * w10 + s11 * w11;
       cntrp[x * src_channels + c] += w00 + w01 + w10 + w11;
+      // accp[x * src_channels + c] = acc + s00 * w00 + s01 * w01 + s10 * w10 + s11 * w11;
+      // cntrp[x * src_channels + c] = cntr + w00 + w01 + w10 + w11;
     }
   }
   else if ( wmap_channels == 1 ) {
     #pragma GCC ivdep
     for ( int x = 0; x < width; ++x ) {
+      // const float acc = accp[x * src_channels + c];
+      // const float cntr = cntrp[x * src_channels + c];
+
       const int ix0 = ixp0[x], ix1 = ixp1[x];
       const int iy0 = iyp0[x], iy1 = iyp1[x];
 
@@ -293,11 +301,16 @@ void accumulate_bilinear_channel_row(int c, int wmap_channels, int width,
 
       accp[x * src_channels + c] += s00 * w00 + s01 * w01 + s10 * w10 + s11 * w11;
       cntrp[x * src_channels + c] += w00 + w01 + w10 + w11;
+      // accp[x * src_channels + c] = acc + s00 * w00 + s01 * w01 + s10 * w10 + s11 * w11;
+      // cntrp[x * src_channels + c] = cntr + w00 + w01 + w10 + w11;
     }
   }
   else if ( wmap_channels == src_channels ) {
     #pragma GCC ivdep
     for ( int x = 0; x < width; ++x ) {
+      // const float acc = accp[x * src_channels + c];
+      // const float cntr = cntrp[x * src_channels + c];
+
       const int ix0 = ixp0[x], ix1 = ixp1[x];
       const int iy0 = iyp0[x], iy1 = iyp1[x];
 
@@ -313,6 +326,8 @@ void accumulate_bilinear_channel_row(int c, int wmap_channels, int width,
 
       accp[x * src_channels + c] += s00 * w00 + s01 * w01 + s10 * w10 + s11 * w11;
       cntrp[x * src_channels + c] += w00 + w01 + w10 + w11;
+      // accp[x * src_channels + c] = acc + s00 * w00 + s01 * w01 + s10 * w10 + s11 * w11;
+      // cntrp[x * src_channels + c] = cntr + w00 + w01 + w10 + w11;
     }
   }
 }

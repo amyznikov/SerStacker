@@ -85,35 +85,35 @@ struct RowChannelBuffers
   std::unique_ptr<float[]> fbuf;
   std::unique_ptr<int[]> ibuf;
 
-  float * px = nullptr;
-  float * py = nullptr;
-  float * jac    = nullptr;
-  float * tmp_px = nullptr;
-  float * tmp_py = nullptr;
-  float * w00    = nullptr;
-  float * w10    = nullptr;
-  float * w01    = nullptr;
-  float * w11    = nullptr;
+  float * __restrict px = nullptr;
+  float * __restrict py = nullptr;
+  float * __restrict jac = nullptr;
+  float * __restrict tmp_px = nullptr;
+  float * __restrict tmp_py = nullptr;
+  float * __restrict w00 = nullptr;
+  float * __restrict w01 = nullptr;
+  float * __restrict w10 = nullptr;
+  float * __restrict w11 = nullptr;
 
-  int * ix0 = nullptr;
-  int * ix1 = nullptr;
-  int * iy0 = nullptr;
-  int * iy1 = nullptr;
+  int * __restrict ix0 = nullptr;
+  int * __restrict ix1 = nullptr;
+  int * __restrict iy0 = nullptr;
+  int * __restrict iy1 = nullptr;
 
   explicit RowChannelBuffers(size_t n)
   {
-    const size_t stride = (n + 7) & ~size_t(7);
+    const size_t stride = (n + 15) & ~size_t(15); // 64-byte cache line alignment
     fbuf = std::make_unique<float[]>(stride * 9);
     ibuf = std::make_unique<int[]>(stride * 4);
 
-    px = fbuf.get() + stride * 0;
-    py = fbuf.get() + stride * 1;
+    px     = fbuf.get() + stride * 0;
+    py     = fbuf.get() + stride * 1;
     jac    = fbuf.get() + stride * 2;
     tmp_px = fbuf.get() + stride * 3;
     tmp_py = fbuf.get() + stride * 4;
     w00    = fbuf.get() + stride * 5;
-    w10    = fbuf.get() + stride * 6;
-    w01    = fbuf.get() + stride * 7;
+    w01    = fbuf.get() + stride * 6;
+    w10    = fbuf.get() + stride * 7;
     w11    = fbuf.get() + stride * 8;
 
     ix0 = ibuf.get() + stride * 0;
@@ -143,7 +143,7 @@ static void generate_xtabs(const int grid_width, const int dst_width, const floa
 
   for ( int x = 0; x < dst_width; ++x ) {
     const float fx = float(x) * step_x + offset_x;
-    const int xc = cvFloor(fx + 0.5f);
+    const int xc = int(std::floor(fx + 0.5f));
     const float dx = fx - xc; // [-0.5, 0.5]
 
     if( xc - 1 < 0 ) {
@@ -167,30 +167,6 @@ static void generate_xtabs(const int grid_width, const int dst_width, const floa
   out_x_end = x_end;
 }
 
-template<class _Tp>
-static ALWAYS_INLINE
-cv::v_float32x4 load_pixel_as_f32x4(const _Tp * __restrict ptr)
-{
-  if constexpr ( std::is_same_v<_Tp, float> ) {
-    return cv::vx_load(ptr);
-  }
-  else if constexpr ( std::is_same_v<_Tp, uint8_t> ) {
-    return cv::v_cvt_f32(cv::v_reinterpret_as_s32(cv::vx_load_expand_q(ptr)));
-  }
-  else if constexpr ( std::is_same_v<_Tp, uint16_t> ) {
-    return cv::v_cvt_f32(cv::v_reinterpret_as_s32(cv::vx_load_expand(ptr)));
-  }
-  else if constexpr ( std::is_same_v<_Tp, int16_t> ) {
-    return cv::v_cvt_f32(cv::vx_load_expand(ptr));
-  }
-  else if constexpr ( std::is_same_v<_Tp, int32_t> ) {
-    return cv::v_cvt_f32(cv::vx_load(ptr));
-  }
-  else {
-    return cv::v_float32x4(float(ptr[0]), float(ptr[1]), float(ptr[2]), 0.f);
-  }
-}
-
 static ALWAYS_INLINE
 void prepare_bilinear_channel_row(int width,
     const float * const __restrict ref_px,
@@ -210,60 +186,53 @@ void prepare_bilinear_channel_row(int width,
     for ( int x = 0; x < width; ++x ) {
       const float rpx = ref_px[x];
       const float rpy = ref_py[x];
-      const int lx = std::clamp(int(rpx + 0.5f), 0, sxmax);
-      const int ly = std::clamp(int(rpy + 0.5f), 0, symax);
+      const int lx = std::clamp(int(std::floor(rpx + 0.5f)), 0, sxmax);
+      const int ly = std::clamp(int(std::floor(rpy + 0.5f)), 0, symax);
       const cv::Vec2f dc = ((const cv::Vec2f *)(cuv_base + ly * cuv_stride))[lx];
       tpx[x] = rpx + dc[0];
       tpy[x] = rpy + dc[1];
     }
   }
 
-  const float * const __restrict px_src = cuv_base ? buf.tmp_px : ref_px;
-  const float * const __restrict py_src = cuv_base ? buf.tmp_py : ref_py;
+  const float * const __restrict src_px = cuv_base ? buf.tmp_px : ref_px;
+  const float * const __restrict src_py = cuv_base ? buf.tmp_py : ref_py;
 
-  int * const __restrict ix0p = buf.ix0;
-  int * const __restrict ix1p = buf.ix1;
-  int * const __restrict iy0p = buf.iy0;
-  int * const __restrict iy1p = buf.iy1;
-  float * const __restrict w00p = buf.w00;
-  float * const __restrict w10p = buf.w10;
-  float * const __restrict w01p = buf.w01;
-  float * const __restrict w11p = buf.w11;
+  int * const __restrict ix0 = buf.ix0;
+  int * const __restrict ix1 = buf.ix1;
+  int * const __restrict iy0 = buf.iy0;
+  int * const __restrict iy1 = buf.iy1;
+
+  float * const __restrict w00 = buf.w00;
+  float * const __restrict w01 = buf.w01;
+  float * const __restrict w10 = buf.w10;
+  float * const __restrict w11 = buf.w11;
 
   #pragma GCC ivdep
   for ( int x = 0; x < width; ++x ) {
-    const float px = px_src[x];
-    const float py = py_src[x];
+    const float px = src_px[x];
+    const float py = src_py[x];
 
-    const int tx = int(px);
-    const int ty = int(py);
-    const int ix = tx - int(float(tx) > px);
-    const int iy = ty - int(float(ty) > py);
-
-    const float fx = px - float(ix);
-    const float fy = py - float(iy);
-
-    const float k11 = fx * fy;
-    const float k10 = fx - k11;
-    const float k01 = fy - k11;
-    const float k00 = 1.0f - fx - k01;
-
-    //Boundary validity masks
-    const float mx0 = float(ix >= 0 && ix < src_cols);
-    const float mx1 = float((ix + 1) >= 0 && (ix + 1) < src_cols);
-    const float my0 = float(iy >= 0 && iy < src_rows);
-    const float my1 = float((iy + 1) >= 0 && (iy + 1) < src_rows);
-
-    ix0p[x] = std::clamp(ix, 0, sxmax);
-    ix1p[x] = std::clamp(ix + 1, 0, sxmax);
-    iy0p[x] = std::clamp(iy, 0, symax);
-    iy1p[x] = std::clamp(iy + 1, 0, symax);
-
+    const int ix = int(std::floor(px));
+    const int iy = int(std::floor(py));
+    const float tx = px - float(ix);
+    const float ty = py - float(iy);
     const float j = jac[x];
-    w00p[x] = k00 * (mx0 * my0) * j;
-    w10p[x] = k10 * (mx1 * my0) * j;
-    w01p[x] = k01 * (mx0 * my1) * j;
-    w11p[x] = k11 * (mx1 * my1) * j;
+
+    // Branchless boundary masks
+    const float mx = float((ix >= 0) & (ix + 1 < src_cols));
+    const float my = float((iy >= 0) & (iy + 1 < src_rows)) * j;
+    const float kx0 = mx * (1.0f - tx), kx1 = mx * tx;
+    const float ky0 = my * (1.0f - ty), ky1 = my * ty ;
+
+    w00[x] = ky0 * kx0;
+    w01[x] = ky0 * kx1;
+    w10[x] = ky1 * kx0;
+    w11[x] = ky1 * kx1;
+
+    ix0[x] = std::clamp(ix, 0, sxmax);
+    ix1[x] = std::clamp(ix + 1, 0, sxmax);
+    iy0[x] = std::clamp(iy, 0, symax);
+    iy1[x] = std::clamp(iy + 1, 0, symax);
   }
 }
 
@@ -278,84 +247,72 @@ void accumulate_bilinear_channel_row(int c, int wmap_channels, int width,
 {
   constexpr bool has_input_weights = !std::is_void_v<_Tpw>;
 
-  const int * const __restrict ix0p = buf.ix0;
-  const int * const __restrict ix1p = buf.ix1;
-  const int * const __restrict iy0p = buf.iy0;
-  const int * const __restrict iy1p = buf.iy1;
-  const float * const __restrict w00p = buf.w00;
-  const float * const __restrict w10p = buf.w10;
-  const float * const __restrict w01p = buf.w01;
-  const float * const __restrict w11p = buf.w11;
+  const int * const __restrict ixp0 = buf.ix0;
+  const int * const __restrict ixp1 = buf.ix1;
+  const int * const __restrict iyp0 = buf.iy0;
+  const int * const __restrict iyp1 = buf.iy1;
+
+  const float * const __restrict wp00 = buf.w00;
+  const float * const __restrict wp01 = buf.w01;
+  const float * const __restrict wp10 = buf.w10;
+  const float * const __restrict wp11 = buf.w11;
 
   if constexpr ( !has_input_weights ) {
     #pragma GCC ivdep
     for ( int x = 0; x < width; ++x ) {
-      const int ix0 = ix0p[x], ix1 = ix1p[x];
-      const int iy0 = iy0p[x], iy1 = iy1p[x];
+      const int ix0 = ixp0[x], ix1 = ixp1[x];
+      const int iy0 = iyp0[x], iy1 = iyp1[x];
 
       const _Tp * const __restrict s0 = (const _Tp *)(src_base + iy0 * src_stride) + c;
       const _Tp * const __restrict s1 = (const _Tp *)(src_base + iy1 * src_stride) + c;
 
-      const float v00 = float(s0[ix0 * src_channels]);
-      const float v10 = float(s0[ix1 * src_channels]);
-      const float v01 = float(s1[ix0 * src_channels]);
-      const float v11 = float(s1[ix1 * src_channels]);
+      const float s00 = float(s0[ix0 * src_channels]), s01 = float(s0[ix1 * src_channels]);
+      const float s10 = float(s1[ix0 * src_channels]), s11 = float(s1[ix1 * src_channels]);
+      const float w00 = wp00[x], w01 = wp01[x];
+      const float w10 = wp10[x], w11 = wp11[x];
 
-      const float w00 = w00p[x], w10 = w10p[x];
-      const float w01 = w01p[x], w11 = w11p[x];
-
-      accp[x * src_channels + c] += (v00 * w00 + v10 * w10 + v01 * w01 + v11 * w11);
-      cntrp[x * src_channels + c] += (w00 + w10 + w01 + w11);
+      accp[x * src_channels + c] += s00 * w00 + s01 * w01 + s10 * w10 + s11 * w11;
+      cntrp[x * src_channels + c] += w00 + w01 + w10 + w11;
     }
   }
   else if ( wmap_channels == 1 ) {
     #pragma GCC ivdep
     for ( int x = 0; x < width; ++x ) {
-      const int ix0 = ix0p[x], ix1 = ix1p[x];
-      const int iy0 = iy0p[x], iy1 = iy1p[x];
+      const int ix0 = ixp0[x], ix1 = ixp1[x];
+      const int iy0 = iyp0[x], iy1 = iyp1[x];
 
       const _Tp * const __restrict s0 = (const _Tp *)(src_base + iy0 * src_stride) + c;
       const _Tp * const __restrict s1 = (const _Tp *)(src_base + iy1 * src_stride) + c;
-      const _Tpw * const __restrict wm0 = (const _Tpw *)(wmap_base + iy0 * wmap_stride);
-      const _Tpw * const __restrict wm1 = (const _Tpw *)(wmap_base + iy1 * wmap_stride);
+      const _Tpw * const __restrict w0 = (const _Tpw *)(wmap_base + iy0 * wmap_stride);
+      const _Tpw * const __restrict w1 = (const _Tpw *)(wmap_base + iy1 * wmap_stride);
 
-      const float v00 = float(s0[ix0 * src_channels]);
-      const float v10 = float(s0[ix1 * src_channels]);
-      const float v01 = float(s1[ix0 * src_channels]);
-      const float v11 = float(s1[ix1 * src_channels]);
+      const float s00 = float(s0[ix0 * src_channels]), s01 = float(s0[ix1 * src_channels]);
+      const float s10 = float(s1[ix0 * src_channels]), s11 = float(s1[ix1 * src_channels]);
+      const float w00 = wp00[x] * float(w0[ix0]), w01 = wp01[x] * float(w0[ix1]);
+      const float w10 = wp10[x] * float(w1[ix0]), w11 = wp11[x] * float(w1[ix1]);
 
-      const float w00 = w00p[x] * float(wm0[ix0]);
-      const float w10 = w10p[x] * float(wm0[ix1]);
-      const float w01 = w01p[x] * float(wm1[ix0]);
-      const float w11 = w11p[x] * float(wm1[ix1]);
-
-      accp[x * src_channels + c] += (v00 * w00 + v10 * w10 + v01 * w01 + v11 * w11);
-      cntrp[x * src_channels + c] += (w00 + w10 + w01 + w11);
+      accp[x * src_channels + c] += s00 * w00 + s01 * w01 + s10 * w10 + s11 * w11;
+      cntrp[x * src_channels + c] += w00 + w01 + w10 + w11;
     }
   }
   else if ( wmap_channels == src_channels ) {
     #pragma GCC ivdep
     for ( int x = 0; x < width; ++x ) {
-      const int ix0 = ix0p[x], ix1 = ix1p[x];
-      const int iy0 = iy0p[x], iy1 = iy1p[x];
+      const int ix0 = ixp0[x], ix1 = ixp1[x];
+      const int iy0 = iyp0[x], iy1 = iyp1[x];
 
       const _Tp * const __restrict s0 = (const _Tp *)(src_base + iy0 * src_stride) + c;
       const _Tp * const __restrict s1 = (const _Tp *)(src_base + iy1 * src_stride) + c;
-      const _Tpw * const __restrict wm0 = (const _Tpw *)(wmap_base + iy0 * wmap_stride) + c;
-      const _Tpw * const __restrict wm1 = (const _Tpw *)(wmap_base + iy1 * wmap_stride) + c;
+      const _Tpw * const __restrict w0 = (const _Tpw *)(wmap_base + iy0 * wmap_stride) + c;
+      const _Tpw * const __restrict w1 = (const _Tpw *)(wmap_base + iy1 * wmap_stride) + c;
 
-      const float v00 = float(s0[ix0 * src_channels]);
-      const float v10 = float(s0[ix1 * src_channels]);
-      const float v01 = float(s1[ix0 * src_channels]);
-      const float v11 = float(s1[ix1 * src_channels]);
+      const float s00 = float(s0[ix0 * src_channels]), s01 = float(s0[ix1 * src_channels]);
+      const float s10 = float(s1[ix0 * src_channels]), s11 = float(s1[ix1 * src_channels]);
+      const float w00 = wp00[x] * float(w0[ix0 * src_channels]), w01 = wp01[x] * float(w0[ix1 * src_channels]);
+      const float w10 = wp10[x] * float(w1[ix0 * src_channels]), w11 = wp11[x] * float(w1[ix1 * src_channels]);
 
-      const float w00 = w00p[x] * float(wm0[ix0 * src_channels]);
-      const float w10 = w10p[x] * float(wm0[ix1 * src_channels]);
-      const float w01 = w01p[x] * float(wm1[ix0 * src_channels]);
-      const float w11 = w11p[x] * float(wm1[ix1 * src_channels]);
-
-      accp[x * src_channels + c] += (v00 * w00 + v10 * w10 + v01 * w01 + v11 * w11);
-      cntrp[x * src_channels + c] += (w00 + w10 + w01 + w11);
+      accp[x * src_channels + c] += s00 * w00 + s01 * w01 + s10 * w10 + s11 * w11;
+      cntrp[x * src_channels + c] += w00 + w01 + w10 + w11;
     }
   }
 }
@@ -442,8 +399,8 @@ void accumulate_pixel(float px, float py, const float jac_det,
 {
   constexpr bool has_input_weights = !std::is_void_v<_Tpw>;
 
-  const int ix = cvFloor(px);
-  const int iy = cvFloor(py);
+  const int ix = int(std::floor(px));
+  const int iy = int(std::floor(py));
 
   // Boundary validity check
   if( CV_LIKELY((ix >= 0) & (ix + 1 < src_cols) & (iy >= 0) & (iy + 1 < src_rows) ) ) {
@@ -542,7 +499,10 @@ static bool _splatting_core(cv::InputArray _src_image, cv::InputArray weights,
   // Grid size in 1:1 unscaled coordinates (defined by rmap if present, otherwise by src)
   const cv::Mat2f rmap = _rmap.empty() ? cv::Mat2f() : _rmap.getMat();
   const cv::Size gridSize = rmap.empty() ? _src_image.size() : rmap.size();
-  const cv::Size dstSize(cvFloor(gridSize.width * accScale + 1e-4f), cvFloor(gridSize.height * accScale + 1e-4f));
+
+  const cv::Size dstSize(int(std::floor(gridSize.width * accScale + 1e-4f)),
+      int(std::floor(gridSize.height * accScale + 1e-4f)));
+
   if ( dstSize.width <= 0 || dstSize.height <= 0 ) {
     CF_ERROR("Invalid scaled dstSize (%dx%d)", dstSize.width, dstSize.height);
     return false;
@@ -635,7 +595,7 @@ static bool _splatting_core(cv::InputArray _src_image, cv::InputArray weights,
         }
       }
       else { // Quadratic B-spline interpolation on rmap grid
-        const int yc = cvFloor(rmap_y + 0.5f);
+        const int yc = int(std::floor(rmap_y + 0.5f));
         const float dy = rmap_y - yc; // [-0.5, 0.5]
 
         const int y0 = std::max(0, std::min(yc - 1, gymax));
@@ -715,7 +675,10 @@ static bool _splatting_core_ca(cv::InputArray _src_image, cv::InputArray weights
 
   const cv::Mat2f rmap = _rmap.empty() ? cv::Mat2f() : _rmap.getMat();
   const cv::Size gridSize = rmap.empty() ? _src_image.size() : rmap.size();
-  const cv::Size dstSize(cvFloor(gridSize.width * accScale + 1e-4f), cvFloor(gridSize.height * accScale + 1e-4f));
+
+  const cv::Size dstSize(int(std::floor(gridSize.width * accScale + 1e-4f)),
+      int(std::floor(gridSize.height * accScale + 1e-4f)));
+
   if ( dstSize.width <= 0 || dstSize.height <= 0 ) {
     CF_ERROR("Invalid scaled dstSize (%dx%d)", dstSize.width, dstSize.height);
     return false;
@@ -794,7 +757,6 @@ static bool _splatting_core_ca(cv::InputArray _src_image, cv::InputArray weights
     float * const __restrict py = rbufs.py;
     float * const __restrict jac = rbufs.jac;
 
-    const int left_len = xbeg - local_x0;
     const int center_len = std::max(0, xend - xbeg);
 
     for ( int acc_y = rbegin(range); acc_y < rend(range); ++acc_y ) {
@@ -811,7 +773,7 @@ static bool _splatting_core_ca(cv::InputArray _src_image, cv::InputArray weights
         }
       }
       else {
-        const int yc = cvFloor(rmap_y + 0.5f);
+        const int yc = int(std::floor(rmap_y + 0.5f));
         const float dy = rmap_y - yc;
 
         const int y0 = std::max(0, std::min(yc - 1, max_gy));
@@ -826,6 +788,7 @@ static bool _splatting_core_ca(cv::InputArray _src_image, cv::InputArray weights
         const float wy1 = 0.75f - dy * dy;
         const float wy2 = 0.5f * (0.5f + dy) * (0.5f + dy);
 
+        const int left_len = xbeg - local_x0;
         for ( int i = 0; i < left_len; ++i ) {
           const cv::Vec2f p = eval_bspline_row_edge(local_x0 + i, max_gx, xtab_x0, xtab_wx0, xtab_wx1, xtab_wx2,
               rmp0, rmp1, rmp2, wy0, wy1, wy2);

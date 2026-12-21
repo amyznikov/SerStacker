@@ -82,8 +82,8 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 #   PROPERTIES COMPILE_OPTIONS "-fopt-info-vec-all=/home/projects/temp/vec_reports/rgb_drizzle2_report.txt"
 #)
 
-set_source_files_properties(
-    proc/average/bilinear_splatting.cc
-    PROPERTIES COMPILE_OPTIONS "-fopt-info-vec-all=/home/projects/temp/vec_reports/bilinear_splatting_report.txt"
-)
+#set_source_files_properties(
+#    proc/average/bilinear_splatting.cc
+#    PROPERTIES COMPILE_OPTIONS "-fopt-info-vec-all=/home/projects/temp/vec_reports/bilinear_splatting_report.txt"
+#)
 

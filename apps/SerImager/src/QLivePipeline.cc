@@ -1161,6 +1161,22 @@ void QLivePipelineSelectionWidget::onMenuCtlClicked()
     menu.addAction(getIcon(ICON_delete), "Delete pipeline...",
         this, &ThisClass::onRemoveLivePipelineClicked);
 
+    c_image_processing_pipeline::sptr currentPipeline = selectedPipeline();
+    if( currentPipeline ) {
+      const std::vector<std::string> & presets = currentPipeline->presets();
+      if( !presets.empty() ) {
+        menu.addSeparator();
+        QMenu * presetsMenu = menu.addMenu("Presets");
+        for( const std::string & preset : presets ) {
+          QAction * action = presetsMenu->addAction(QString::fromStdString(preset));
+          QObject::connect(action, &QAction::triggered, [currentPipeline, preset]() {
+            currentPipeline->preset(preset);
+          });
+        }
+      }
+    }
+
+
     if ( !menu.isEmpty() ) {
       menu.exec(menuButton_ctl->mapToGlobal(QPoint(
           menuButton_ctl->width() / 2,

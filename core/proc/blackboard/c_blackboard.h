@@ -254,9 +254,13 @@ public:
     instance()->clear();
   }
 
-  static c_blackboard * instance()
+  static c_blackboard* instance()
   {
-    static c_blackboard * _instance = new c_blackboard();
+    static std::once_flag flag;
+    static c_blackboard * _instance = nullptr;
+    std::call_once(flag, []() {
+      _instance = new c_blackboard();
+    });
     return _instance;
   }
 

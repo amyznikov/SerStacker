@@ -9,7 +9,6 @@
 #include <core/settings/opencv_settings.h>
 #include <core/settings/camera_settings.h>
 #include <core/proc/feature2d/feature2d_settings.h>
-//#include <core/proc/sharpness_measure/c_laplacian_sharpness_measure.h>
 #include <core/proc/blackboard/c_blackboard.h>
 #include <core/proc/extract_channel.h>
 #include <core/proc/unsharp_mask.h>

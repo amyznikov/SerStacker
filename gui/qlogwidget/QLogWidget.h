@@ -21,6 +21,7 @@ public:
   typedef QWidget Base;
 
   QLogWidget(QWidget * parent = nullptr);
+  ~QLogWidget();
 
   void setMaxLines(int v);
   int maxLines() const;

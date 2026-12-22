@@ -1169,8 +1169,10 @@ void QLivePipelineSelectionWidget::onMenuCtlClicked()
         QMenu * presetsMenu = menu.addMenu("Presets");
         for( const std::string & preset : presets ) {
           QAction * action = presetsMenu->addAction(QString::fromStdString(preset));
-          QObject::connect(action, &QAction::triggered, [currentPipeline, preset]() {
+          QObject::connect(action, &QAction::triggered, [this, currentPipeline, preset]() {
             currentPipeline->preset(preset);
+            savePipelines();
+            updateControls();
           });
         }
       }

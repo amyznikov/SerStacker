@@ -42,6 +42,10 @@ QLogWidget::QLogWidget(QWidget * parent) :
   textbox_ctl->viewport()->installEventFilter(this);
 }
 
+QLogWidget::~QLogWidget()
+{
+  cf_set_logfunc(nullptr, nullptr);
+}
 
 void QLogWidget::setMaxLines(int v)
 {
@@ -55,10 +59,11 @@ int QLogWidget::maxLines() const
 
 void QLogWidget::cf_log_func(void * context, const char * msg)
 {
-  QLogWidget * _this = static_cast<QLogWidget * >(context);
-  Q_EMIT _this->appendText(msg);
+  QLogWidget * _this = static_cast<QLogWidget *>(context);
+  if ( _this && QCoreApplication::instance() ) {
+    Q_EMIT _this->appendText(msg);
+  }
 }
-
 void QLogWidget::clear()
 {
   textbox_ctl->clear();

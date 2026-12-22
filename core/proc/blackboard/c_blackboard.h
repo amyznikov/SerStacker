@@ -227,6 +227,21 @@ public:
     }
   }
 
+  static this_class* instance(bool force_create = true)
+  {
+    static std::atomic<this_class*> _instance { nullptr };
+    this_class * obj = _instance.load(std::memory_order_acquire);
+    if( !obj && force_create ) {
+      static const int init = []() {
+        _instance.store(new this_class(), std::memory_order_release);
+        return 0;
+      }();
+      (void) init;
+      obj = _instance.load(std::memory_order_acquire);
+    }
+    return obj;
+  }
+
   template<class T>
   static uint64_t push(const std::shared_ptr<T> & data, const std::string & key,
       const std::string & schema,
@@ -241,27 +256,22 @@ public:
       const std::string & expected_schema = std::string(),
       bool * out_updated = nullptr)
   {
-    return instance()->fetch<T>(data, key, revision, expected_schema, out_updated);
+    this_class * obj = this_class::instance(false);
+    return obj ? obj->fetch<T>(data, key, revision, expected_schema, out_updated) : false;
   }
 
   static bool remove(const std::string & key)
   {
-    return instance()->erase(key);
+    this_class * obj = this_class::instance(false);
+    return obj ? obj->erase(key) : false;
   }
 
   static void clear_all()
   {
-    instance()->clear();
-  }
-
-  static c_blackboard* instance()
-  {
-    static std::once_flag flag;
-    static c_blackboard * _instance = nullptr;
-    std::call_once(flag, []() {
-      _instance = new c_blackboard();
-    });
-    return _instance;
+    this_class * obj = this_class::instance(false);
+    if ( obj ) {
+      obj->clear();
+    }
   }
 
 protected:

@@ -238,7 +238,6 @@ void c_align_color_channels_routine::do_publish_uv()
 void c_align_color_channels_routine::do_unpublish_uv()
 {
   c_blackboard::remove(c_color_align_uv_maps_default_blackboard_key);
-  CF_DEBUG("UNPUBLISHED");
 }
 
 void c_align_color_channels_routine::set_publish_uv(bool publish)
@@ -248,6 +247,7 @@ void c_align_color_channels_routine::set_publish_uv(bool publish)
   }
   else {
     do_unpublish_uv();
+    CF_DEBUG("UNPUBLISHED");
   }
 }
 

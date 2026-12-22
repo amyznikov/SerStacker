@@ -1501,13 +1501,14 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
       }
 
       if ( need_registration ) {
-        CF_DEBUG("[F %d] CALL REGISTER", curpos);
+        // CF_DEBUG("[F %d] CALL REGISTER", curpos);
 
-        const bool registered =
-            _frame_registration->register_frame(current_grayscale_frame,
-                current_binary_mask);
+        const bool registered = synchronized([&]() {
+          return _frame_registration->register_frame(current_grayscale_frame,
+              current_binary_mask);
+        });
 
-        CF_DEBUG("[F %d] REGISTERED=%d", curpos, registered);
+        // CF_DEBUG("[F %d] REGISTERED=%d", curpos, registered);
 
         if( canceled() ) {
           set_status_msg("canceled");
@@ -1703,7 +1704,7 @@ bool c_image_stacking_pipeline::process_input_sequence(const c_input_sequence::s
         }
       }
 
-      CF_DEBUG("[F %d] call  accumulate_frame(): current_remap: %dx%d tl=%d,%d", curpos, current_remap.cols, current_remap.rows, tl.x, tl.y);
+      //CF_DEBUG("[F %d] call  accumulate_frame(): current_remap: %dx%d tl=%d,%d", curpos, current_remap.cols, current_remap.rows, tl.x, tl.y);
       if ( !accumulate_frame(current_frame, current_weights, current_remap, current_colorid, tl) ) {
         CF_DEBUG("[F %d] accumulate_frame() fails", curpos);
         return false;
@@ -1788,7 +1789,7 @@ const c_enum_member * c_image_stacking_pipeline::get_preview_displays() const
   static const c_enum_member members[] = {
       { 0, "ACC", "" },
       { 1, "CNTR", "" },
-      //{ 2, "RFLOW", "" },
+      { 2, "STARS", "" },
       { 0 },
   };
 
@@ -1816,21 +1817,60 @@ bool c_image_stacking_pipeline::get_display_image(cv::OutputArray dst, cv::Outpu
     case stacking_stage_generate_reference_frame:
     case stacking_stage_in_progress:
     case stacking_stage_finishing: {
-      if ( _frame_accumulation && _frame_accumulation->accumulated_frames() > 0 ) {
-        if ( _preview_display <= 0 ) {
-          if ( !_frame_accumulation->compute(dst, dst_mask, _input_bpp > 1 ? (1 << _input_bpp) : 1) ) {
-            CF_ERROR("_frame_accumulation->compute() fails");
-            return false;
+
+      switch (_preview_display) {
+        case 1: // CNTR
+          if ( _frame_accumulation && _frame_accumulation->accumulated_frames() > 0 ) {
+            dst.assign(_frame_accumulation->counter());
+            dst_mask.release();
           }
-        }
-        else {
-          dst.assign(_frame_accumulation->counter());
+          break;
+
+        case 2:  // STARS : Current frame + Detected keypoints display, locked by mutex
+        if ( _frame_registration )  {
+          cv::Mat current_image;
+
+          _frame_registration->current_feature_image().copyTo(current_image);
+
+          if ( !current_image.empty() ) {
+
+            const std::vector<cv::KeyPoint> & current_keypoints = _frame_registration->current_keypoints();
+
+            const int ddepth = dst.fixedType() ? dst.depth() :
+                (_output_options.default_display_type >= 0 ? _output_options.default_display_type :
+                    current_image.depth());
+
+            double dscale = 1.0, doffset = 0.0;
+            const double bpp_scale = (_input_bpp > 0) ? double(1 << _input_bpp) : 1.0;
+            getScaleOffset(current_image.depth(), ddepth, &dscale, &doffset);
+            dscale *= bpp_scale;
+            doffset *= bpp_scale;
+
+            const double maxColor = getMaxValForPixelDepth(current_image.depth()) * dscale + doffset;
+            current_image.convertTo(current_image, ddepth, dscale, doffset);
+            cv::cvtColor(current_image, current_image, cv::COLOR_GRAY2BGR);
+
+            cv::drawKeypoints(current_image, current_keypoints, current_image,
+                cv::Scalar(0, 0, maxColor),
+                cv::DrawMatchesFlags::DRAW_OVER_OUTIMG);
+          }
+
+          dst.move(current_image);
           dst_mask.release();
+
+          break;
         }
 
-        return true;
+        default:
+          if ( _frame_accumulation ) {
+            if ( !_frame_accumulation->compute(dst, dst_mask, _input_bpp > 1 ? (1 << _input_bpp) : 1) ) {
+              CF_ERROR("_frame_accumulation->compute() fails");
+              return false;
+            }
+            return true;
+          }
+          break;
       }
-      break;
     }
   }
 

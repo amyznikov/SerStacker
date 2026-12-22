@@ -274,6 +274,7 @@ public: // artifacts
   const cv::Mat & current_feature_mask() const;
   const cv::Mat & current_ecc_image() const;
   const cv::Mat & current_ecc_mask() const;
+  const std::vector<cv::KeyPoint> & current_keypoints() const;
 
   //const cv::Mat1f & current_transform() const;
   const cv::Mat2f & current_remap();

@@ -105,8 +105,8 @@ bool estimate_translation(c_image_transform * transform,
         }
       }
 
-      CF_DEBUG("FEATURES ITEARATION %d: c=%d mx=%g my=%g sx=%g sy=%g blacklisted=%d",
-          iteration, c, mx, my, sx, sy, blacklisted);
+      // CF_DEBUG("FEATURES ITEARATION %d: c=%d mx=%g my=%g sx=%g sy=%g blacklisted=%d",
+      //    iteration, c, mx, my, sx, sy, blacklisted);
 
       if( !blacklisted ) {
         break;

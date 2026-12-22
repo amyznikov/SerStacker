@@ -423,9 +423,9 @@ bool c_sparse_feature_extractor_and_matcher::match_current_frame(cv::InputArray 
       // CF_DEBUG("_matcher=%d (%s)", _matcher->type(), toCString((FEATURE2D_MATCHER_TYPE) _matcher->type()));
 
       detectAndCompute(current_image, current_mask, _current_keypoints, _current_descriptors);
-      CF_DEBUG("_matcher=%d (%s) _current_keypoints.size=%zu _current_descriptors.rows=%d",
-          _matcher->type(), toCString((FEATURE2D_MATCHER_TYPE) _matcher->type()),
-          _current_keypoints.size(), _current_descriptors.rows);
+//      CF_DEBUG("_matcher=%d (%s) _current_keypoints.size=%zu _current_descriptors.rows=%d",
+//          _matcher->type(), toCString((FEATURE2D_MATCHER_TYPE) _matcher->type()),
+//          _current_keypoints.size(), _current_descriptors.rows);
 
       if( !_matcher->match(_current_keypoints, _current_descriptors, _current_matches) ) {
         CF_ERROR("matcher_->match() fails");
@@ -441,7 +441,7 @@ bool c_sparse_feature_extractor_and_matcher::match_current_frame(cv::InputArray 
     }
     else if ( _options.matcher.type == FEATURE2D_MATCHER_OptFlowPyrLK ) {
       // Special case for cv::calcOpticalFlowPyrLK() position matching
-      CF_DEBUG("_options.matcher.type=%d (%s)", _options.matcher.type, toCString(_options.matcher.type));
+      // CF_DEBUG("_options.matcher.type=%d (%s)", _options.matcher.type, toCString(_options.matcher.type));
 
         std::vector<uint8_t> status;
         std::vector<float> err;
@@ -555,21 +555,21 @@ void c_sparse_feature_extractor_and_matcher::detectAndCompute(cv::InputArray ima
   else {
     // The case of the same singe  detector and descriptor object
 
-    CF_DEBUG("image: %dx%d %d channels %d depth",
-        image.cols(), image.rows(),
-        image.channels(),
-        image.depth());
-
-    CF_DEBUG("mask: %dx%d %d channels %d depth",
-        mask.cols(), mask.rows(),
-        mask.channels(),
-        mask.depth());
+//    CF_DEBUG("image: %dx%d %d channels %d depth",
+//        image.cols(), image.rows(),
+//        image.channels(),
+//        image.depth());
+//
+//    CF_DEBUG("mask: %dx%d %d channels %d depth",
+//        mask.cols(), mask.rows(),
+//        mask.channels(),
+//        mask.depth());
 
     _detector->detectAndCompute(image, mask, keypoints, descriptors, useProvidedKeypoints);
 
     // FIXME: limit number of keypoints by _options.detector.max_keypoints if set
-    CF_DEBUG("FIXME: NOT LIMITING keypoints.size = %zu > max_keypoints=%d",
-        keypoints.size(), _options.detector.max_keypoints);
+    // CF_DEBUG("FIXME: NOT LIMITING keypoints.size = %zu > max_keypoints=%d",
+    //  keypoints.size(), _options.detector.max_keypoints);
   }
 }
 

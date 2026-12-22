@@ -164,15 +164,6 @@ bool c_image_stacking_pipeline_base::read_input_frame(const c_input_sequence::sp
   const enum COLORID colorid = input_sequence->colorid();
   output_colorid = colorid;
 
-
-  if ( true ) {
-    double minv, maxv;
-    cv::minMaxLoc(output_image, &minv, &maxv);
-    CF_DEBUG("input_sequence->bpp()=%d output_image.depth=%d minv=%g maxv=%g",
-        input_sequence->bpp(), output_image.depth(), minv, maxv);
-  }
-
-
   //CF_DEBUG("darkbayer: %dx%d depth=%d", _darkbayer.cols, _darkbayer.rows, _darkbayer.depth());
 
   if( !is_external_master_frame ) {

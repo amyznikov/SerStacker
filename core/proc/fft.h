@@ -127,14 +127,6 @@ bool fftGenerateMoffatFilter(cv::OutputArray dst, const cv::Size & fftSize,
     double fwhm, double beta, double gain,
     bool inverse, bool centerDC);
 
-// Space Isotropic Moffat parameterized by observed FWHM and target (restoring) FWHM
-// For inverse = true: W(w) = H_target(w) * sqrt((1 + eps) / (H_obs(w)^2 + eps))
-// When target_fwhm <= 0, H_target(w) = 1 (pure deconvolution).
-bool fftGenerateMoffatFilterTargetFWHM(cv::OutputArray dst, const cv::Size & fftSize,
-    double fwhm, double beta, double target_fwhm, double gain,
-    bool inverse, bool centerDC);
-
-
 // Space Isotropic Dual-Moffat (Core + Halo) parameterized by core FWHM and relative halo scale
 // PSF_total ~ (1 - halo_weight) * Moffat(fwhm, beta) + halo_weight * Moffat(fwhm * halo_scale, beta2)
 bool fftGenerateDualMoffatFilter(cv::OutputArray dst, const cv::Size & fftSize,

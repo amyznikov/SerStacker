@@ -16,26 +16,32 @@ class c_fit_moffat_profile_routine :
 {
 public:
   DECLATE_IMAGE_PROCESSOR_CLASS_FACTORY(c_fit_moffat_profile_routine,
-      "fit_moffat_profile", "Fit 2D Moffat PSF profile inside selected ROI");
+      "fit_moffat_profile", "Estimate optimal inverse Moffat filter parameters for selected star ROI");
 
   enum display_mode {
     DISPLAY_SOURCE = 0,
+    DISPLAY_FILTERED,
     DISPLAY_MODEL,
-    DISPLAY_RESIDUAL,
   };
 
   struct moffat_fit_result {
     double bg = 0.0;
+    double bg_std = 0.0;
     double peak = 0.0;
     double x0 = 0.0;
     double y0 = 0.0;
-    double fwhm = 0.0;
-    double beta = 0.0;
-    double alpha = 0.0;
+
+    // Raw L2-fitted PSF parameters
+    double meas_fwhm = 0.0;
+    double meas_beta = 0.0;
+
+    // Optimal inverse filter parameters for _filter_gain
+    double opt_fwhm = 0.0;
+    double opt_beta = 0.0;
+    double out_fwhm = 0.0;
+    double min_undershoot = 0.0;
+
     double rmse = 0.0;
-    double rmse_core = 0.0;
-    double rmse_wings = 0.0;
-    double max_abs_err = 0.0;
     int iterations = 0;
     bool converged = false;
   };
@@ -46,6 +52,7 @@ public:
 
 protected:
   display_mode _display_mode = DISPLAY_SOURCE;
+  double _filter_gain = 10.0;
   double _init_fwhm = 3.5;
   double _init_beta = 2.5;
   bool _fix_beta = false;

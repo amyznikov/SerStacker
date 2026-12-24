@@ -76,8 +76,7 @@ protected:
   } laplacian;
 
   struct c_moffat_filter_opts {
-    double target_fwhm = 1.5;
-    double fwhm = 3.35;
+    double fwhm = 3.5;
     double beta = 2.5;
     double gain = 1;
     bool inverse = false;

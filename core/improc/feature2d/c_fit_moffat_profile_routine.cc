@@ -7,6 +7,7 @@
 
 #include "c_fit_moffat_profile_routine.h"
 #include <core/proc/levmar3.h>
+#include <core/proc/fft.h>
 #include <opencv2/imgproc.hpp>
 #include <core/debug.h>
 #include <cmath>
@@ -18,8 +19,8 @@ const c_enum_member* members_of<c_fit_moffat_profile_routine::display_mode>()
 {
   static const c_enum_member members[] = {
       { c_fit_moffat_profile_routine::DISPLAY_SOURCE, "SOURCE", "Keep source image" },
-      { c_fit_moffat_profile_routine::DISPLAY_MODEL, "MODEL", "Replace ROI with fitted Moffat model" },
-      { c_fit_moffat_profile_routine::DISPLAY_RESIDUAL, "RESIDUAL", "Replace ROI with residual (data - model)" },
+      { c_fit_moffat_profile_routine::DISPLAY_FILTERED, "FILTERED", "Preview inverse Moffat filter result inside ROI" },
+      { c_fit_moffat_profile_routine::DISPLAY_MODEL, "MODEL", "Replace ROI with raw L2 Moffat model" },
       { c_fit_moffat_profile_routine::DISPLAY_SOURCE }
   };
   return members;
@@ -60,7 +61,6 @@ public:
   {
   }
 
-  // params = { bg, peak, x0, y0, fwhm, [beta] }
   double compute(const std::vector<double> & params,
       cv::Mat1d * H, cv::Mat1d * v,
       int * valid_points = nullptr) const final
@@ -226,7 +226,7 @@ bool extract_roi_patch(const cv::Mat & src, const cv::Mat & src_mask,
 
 bool estimate_initial_params(const cv::Mat1d & patch, const cv::Mat1b & patch_mask,
     double init_fwhm, double init_beta, bool fix_beta, double min_snr,
-    std::vector<double> & params)
+    double & bg_std_out, std::vector<double> & params)
 {
   double min_val = 0.0, max_val = 0.0;
   cv::Point max_loc;
@@ -261,6 +261,7 @@ bool estimate_initial_params(const cv::Mat1d & patch, const cv::Mat1b & patch_ma
   const double bg0 = (bg_cnt > 0) ? bg_mean : min_val;
   const double bg_std = (bg_cnt > 1) ? std::sqrt(bg_m2 / (bg_cnt - 1)) : 0.0;
   const double pk0 = max_val - bg0;
+  bg_std_out = bg_std;
 
   if( pk0 <= 0.0 ) {
     CF_ERROR("No positive peak above background in ROI (min=%g, max=%g, bg=%g)",
@@ -311,56 +312,245 @@ bool estimate_initial_params(const cv::Mat1d & patch, const cv::Mat1b & patch_ma
   return true;
 }
 
-void evaluate_fit_quality(const cv::Mat1d & patch, const cv::Mat1b & patch_mask,
+bool optimize_inverse_filter_params(double filter_gain, bool fix_beta, double fixed_beta,
     c_fit_moffat_profile_routine::moffat_fit_result & res)
 {
-  const double r_core2 = res.fwhm * res.fwhm;
-  double sse_core = 0.0, sse_wings = 0.0;
-  int cnt_core = 0, cnt_wings = 0;
-  double max_abs = 0.0;
+  const int Nw = 80;
+  const int Nr = 64;
+  const double w_max = CV_PI;
+  const double dw = w_max / Nw;
+  const double r_max = std::max(8.0, 3.0 * res.meas_fwhm);
+  const double dr = r_max / (Nr - 1);
 
-  for( int y = 0; y < patch.rows; ++y ) {
-    const double * row = patch.ptr<double>(y);
-    const uint8_t * mrow = patch_mask.empty() ? nullptr : patch_mask.ptr<uint8_t>(y);
-    const double dy = y - res.y0;
-    const double dy2 = dy * dy;
+  auto eval_mtf = [](double alpha, double beta, double w) -> double {
+    const double r = alpha * w;
+    if ( r <= 0.0 ) {
+      return 1.0;
+    }
+    const double nu = beta - 1.0;
+    if ( r > 40.0 + 2.0 * nu ) {
+      return 0.0;
+    }
+    return (std::pow(2.0, 1.0 - nu) / std::tgamma(nu)) * std::pow(r, nu) * std::cyl_bessel_k(nu, r);
+  };
 
-    for( int x = 0; x < patch.cols; ++x ) {
-      if( mrow && !mrow[x] ) {
-        continue;
+  // Precompute frequency grid, observed Moffat MTF, and Bessel J0 kernel table once
+  std::vector<double> w(Nw), w_dw(Nw), H_obs(Nw);
+  cv::Mat1d J0(Nr, Nw);
+
+  const double alpha_obs = moffat_fwhm_to_alpha(res.meas_fwhm, res.meas_beta);
+  for( int k = 0; k < Nw; ++k ) {
+    w[k] = (k + 0.5) * dw;
+    w_dw[k] = w[k] * dw;
+    H_obs[k] = eval_mtf(alpha_obs, res.meas_beta, w[k]);
+  }
+  for( int j = 0; j < Nr; ++j ) {
+    const double r = j * dr;
+    double * jrow = J0[j];
+    for( int k = 0; k < Nw; ++k ) {
+      jrow[k] = std::cyl_bessel_j(0.0, w[k] * r);
+    }
+  }
+
+  const double eps = 1.0 / (filter_gain * filter_gain);
+  const double num = 1.0 + eps;
+  std::vector<double> S(Nw), I_out(Nr);
+
+  auto eval_candidate = [&](double cand_fwhm, double cand_beta,
+      double & out_fwhm, double & min_dip_rel, double & loss) {
+        const double alpha_f = moffat_fwhm_to_alpha(cand_fwhm, cand_beta);
+        for ( int k = 0; k < Nw; ++k ) {
+          const double Hf = eval_mtf(alpha_f, cand_beta, w[k]);
+          const double W = std::sqrt(num / (Hf * Hf + eps));
+          S[k] = H_obs[k] * W * w_dw[k];
+        }
+
+        for ( int j = 0; j < Nr; ++j ) {
+          const double * jrow = J0[j];
+          double sum = 0.0;
+          for ( int k = 0; k < Nw; ++k ) {
+            sum += S[k] * jrow[k];
+          }
+          I_out[j] = sum;
+        }
+
+        const double peak = I_out[0];
+        if ( peak <= 0.0 ) {
+          loss = 1e30;
+          return;
+        }
+
+        double min_val = peak;
+        double r_half = r_max;
+        double ripple_penalty = 0.0;
+
+        for ( int j = 1; j < Nr; ++j ) {
+          if ( I_out[j] < min_val ) {
+            min_val = I_out[j];
+          }
+          if ( I_out[j] > I_out[j - 1] ) {
+            const double bump = (I_out[j] - I_out[j - 1]) / peak;
+            ripple_penalty += bump * bump;
+          }
+          if ( r_half == r_max && I_out[j] <= 0.5 * peak ) {
+            const double t = (0.5 * peak - I_out[j - 1]) / (I_out[j] - I_out[j - 1]);
+            r_half = ((j - 1) + t) * dr;
+          }
+        }
+
+        out_fwhm = 2.0 * r_half;
+        min_dip_rel = min_val / peak;
+
+        // Strict zero-undershoot barrier (no negative dark rings around smooth PSF)
+      const double dip_excess = std::max(0.0, -min_dip_rel);
+      const double barrier = (dip_excess > 0.0) ? (100.0 + 1e8 * dip_excess * dip_excess) : 0.0;
+
+      loss = out_fwhm + 2000.0 * ripple_penalty + barrier;
+    };
+
+  double best_fwhm = 0.5 * res.meas_fwhm;
+  double best_beta = fix_beta ? fixed_beta : std::min(res.meas_beta, 2.2);
+  double best_out_fwhm = res.meas_fwhm;
+  double best_dip = 0.0;
+  double best_loss = 1e30;
+
+  std::vector<double> beta_grid;
+  if( fix_beta ) {
+    beta_grid = { fixed_beta };
+  }
+  else {
+    beta_grid = { 1.4, 1.7, 2.0, 2.3, 2.7, 3.2, 3.8, res.meas_beta };
+  }
+
+  for( double bf : beta_grid ) {
+    if( bf <= 1.05 || bf > 15.0 ) {
+      continue;
+    }
+
+    const int n_coarse = 12;
+    const double f_min = 0.25 * res.meas_fwhm;
+    const double f_max = 1.10 * res.meas_fwhm;
+    double local_best_f = f_min;
+    double local_best_loss = 1e30;
+
+    for( int i = 0; i <= n_coarse; ++i ) {
+      const double cf = f_min + (f_max - f_min) * i / n_coarse;
+      double out_fw = 0.0, dip = 0.0, loss = 1e30;
+      eval_candidate(cf, bf, out_fw, dip, loss);
+      if( loss < local_best_loss ) {
+        local_best_loss = loss;
+        local_best_f = cf;
       }
-      const double dx = x - res.x0;
-      const double r2 = dx * dx + dy2;
-      const double m = eval_moffat_point(x, y, res.bg, res.peak, res.x0, res.y0, res.alpha, res.beta);
-      const double err = row[x] - m;
-      max_abs = std::max(max_abs, std::abs(err));
-      if( r2 <= r_core2 ) {
-        sse_core += err * err;
-        ++cnt_core;
+      if( loss < best_loss ) {
+        best_loss = loss;
+        best_fwhm = cf;
+        best_beta = bf;
+        best_out_fwhm = out_fw;
+        best_dip = dip;
+      }
+    }
+
+    double lo = std::max(f_min, local_best_f - (f_max - f_min) / n_coarse);
+    double hi = std::min(f_max, local_best_f + (f_max - f_min) / n_coarse);
+    for( int it = 0; it < 12; ++it ) {
+      const double m1 = lo + (hi - lo) / 3.0;
+      const double m2 = hi - (hi - lo) / 3.0;
+      double fw1 = 0.0, dip1 = 0.0, l1 = 1e30;
+      double fw2 = 0.0, dip2 = 0.0, l2 = 1e30;
+      eval_candidate(m1, bf, fw1, dip1, l1);
+      eval_candidate(m2, bf, fw2, dip2, l2);
+
+      if( l1 < best_loss ) {
+        best_loss = l1;
+        best_fwhm = m1;
+        best_beta = bf;
+        best_out_fwhm = fw1;
+        best_dip = dip1;
+      }
+      if( l2 < best_loss ) {
+        best_loss = l2;
+        best_fwhm = m2;
+        best_beta = bf;
+        best_out_fwhm = fw2;
+        best_dip = dip2;
+      }
+
+      if( l1 < l2 ) {
+        hi = m2;
       }
       else {
-        sse_wings += err * err;
-        ++cnt_wings;
+        lo = m1;
       }
     }
   }
-  res.rmse_core = (cnt_core > 0) ? std::sqrt(sse_core / cnt_core) : 0.0;
-  res.rmse_wings = (cnt_wings > 0) ? std::sqrt(sse_wings / cnt_wings) : 0.0;
-  res.max_abs_err = max_abs;
+
+  res.opt_fwhm = best_fwhm;
+  res.opt_beta = best_beta;
+  res.out_fwhm = best_out_fwhm;
+  res.min_undershoot = best_dip;
+  return true;
 }
+
+void render_filtered_preview(const cv::Mat1d & patch, const cv::Mat1b & patch_mask,
+    double bg, double meas_fwhm, double opt_fwhm, double opt_beta, double filter_gain,
+    cv::Mat1d & filtered_roi_out)
+{
+  const int pad = std::max(16, cvRound(2.0 * meas_fwhm));
+  cv::Rect roi_in_fft;
+  const cv::Size fftSize = fftGetOptimalSize(patch.size(), cv::Size(pad, pad), &roi_in_fft, true);
+
+  cv::Mat1f src_f(patch.size());
+  for( int y = 0; y < patch.rows; ++y ) {
+    const double * srow = patch[y];
+    const uint8_t * mrow = patch_mask.empty() ? nullptr : patch_mask[y];
+    float * drow = src_f[y];
+    for( int x = 0; x < patch.cols; ++x ) {
+      drow[x] = (mrow && !mrow[x]) ? 0.0f : float(srow[x] - bg);
+    }
+  }
+
+  cv::Mat1f padded, F, idft_out;
+  cv::Mat2f spec, spec_mul;
+
+  fftCopyMakeBorder(src_f, padded, fftSize, &roi_in_fft, cv::BORDER_REFLECT_101);
+  cv::dft(padded, spec, cv::DFT_COMPLEX_OUTPUT);
+
+  if( !fftGenerateMoffatFilter(F, fftSize, opt_fwhm, opt_beta, filter_gain, true, false) ) {
+    patch.copyTo(filtered_roi_out);
+    return;
+  }
+
+  fftMulSpectrum(spec, F, spec_mul);
+  cv::idft(spec_mul, idft_out, cv::DFT_REAL_OUTPUT | cv::DFT_SCALE);
+  const cv::Mat1f roi_f = idft_out(roi_in_fft);
+
+  filtered_roi_out.create(patch.size());
+  for( int y = 0; y < patch.rows; ++y ) {
+    const float * rptr = roi_f[y];
+    double * dptr = filtered_roi_out[y];
+    for( int x = 0; x < patch.cols; ++x ) {
+      dptr[x] = (double) rptr[x] + bg;
+    }
+  }
+}
+
 bool fit_moffat_patch(const cv::Mat1d & patch, const cv::Mat1b & patch_mask,
     double init_fwhm, double init_beta, bool fix_beta, double min_snr,
-    int max_iterations, double eps,
-    c_fit_moffat_profile_routine::moffat_fit_result & res)
+    double filter_gain, int max_iterations, double eps,
+    c_fit_moffat_profile_routine::moffat_fit_result & res,
+    cv::Mat1d * filtered_roi_out = nullptr)
 {
   std::vector<double> params;
-  if( !estimate_initial_params(patch, patch_mask, init_fwhm, init_beta, fix_beta, min_snr, params) ) {
+  double bg_std = 0.0;
+  if( !estimate_initial_params(patch, patch_mask, init_fwhm, init_beta, fix_beta, min_snr, bg_std, params) ) {
     return false;
   }
+
   moffat_levmar_callback cb(patch, patch_mask, fix_beta, init_beta);
   c_levmar3d_solver solver(max_iterations, eps);
   res.iterations = solver.run(cb, params);
   res.converged = solver.converged();
+
   if( solver.rhs() < 0.0 || !std::isfinite(solver.rhs()) ||
       solver.stop_reason() == c_levmar3d_solver::STOP_REASON_BAD_HESSIAN ||
       solver.stop_reason() == c_levmar3d_solver::STOP_REASON_BAD_RHS ||
@@ -369,37 +559,57 @@ bool fit_moffat_patch(const cv::Mat1d & patch, const cv::Mat1b & patch_mask,
         (int )solver.stop_reason(), res.iterations, solver.rhs());
     return false;
   }
+
   res.bg = params[0];
+  res.bg_std = bg_std;
   res.peak = params[1];
   res.x0 = params[2];
   res.y0 = params[3];
-  res.fwhm = params[4];
-  res.beta = fix_beta ? init_beta : params[5];
-  res.alpha = moffat_fwhm_to_alpha(res.fwhm, res.beta);
+  res.meas_fwhm = params[4];
+  res.meas_beta = fix_beta ? init_beta : params[5];
   res.rmse = solver.rmse();
-  if( res.peak <= 0.0 || res.fwhm >= std::min(patch.cols, patch.rows) ) {
+
+  if( res.peak <= 0.0 || res.meas_fwhm >= std::min(patch.cols, patch.rows) ) {
     CF_ERROR("Fitted profile is not a valid star (peak=%g, FWHM=%.2f px in %dx%d ROI)",
-        res.peak, res.fwhm, patch.cols, patch.rows);
+        res.peak, res.meas_fwhm, patch.cols, patch.rows);
     return false;
   }
-  evaluate_fit_quality(patch, patch_mask, res);
+
+  if( !optimize_inverse_filter_params(filter_gain, fix_beta, init_beta, res) ) {
+    return false;
+  }
+
+  if( filtered_roi_out ) {
+    render_filtered_preview(patch, patch_mask,
+        res.bg, res.meas_fwhm, res.opt_fwhm, res.opt_beta, filter_gain, *filtered_roi_out);
+  }
+
   return true;
 }
-void write_model_or_residual(cv::InputOutputArray image, const cv::Rect & rc,
-    const cv::Mat1d & patch, const c_fit_moffat_profile_routine::moffat_fit_result & fit,
+
+void write_output_roi(cv::InputOutputArray image, const cv::Rect & rc,
+    const c_fit_moffat_profile_routine::moffat_fit_result & fit,
+    const cv::Mat1d & filtered_roi,
     c_fit_moffat_profile_routine::display_mode mode)
 {
-  cv::Mat1d out_roi(patch.size());
-  for( int y = 0; y < patch.rows; ++y ) {
-    const double * src_row = patch[y];
-    double * dst_row = out_roi[y];
-    for( int x = 0; x < patch.cols; ++x ) {
-      const double m = eval_moffat_point(x, y, fit.bg, fit.peak, fit.x0, fit.y0, fit.alpha, fit.beta);
-      dst_row[x] = (mode == c_fit_moffat_profile_routine::DISPLAY_MODEL) ? m : (src_row[x] - m);
+  cv::Mat1d out_roi(rc.size());
+
+  if( mode == c_fit_moffat_profile_routine::DISPLAY_FILTERED && !filtered_roi.empty() ) {
+    filtered_roi.copyTo(out_roi);
+  }
+  else {
+    const double alpha = moffat_fwhm_to_alpha(fit.meas_fwhm, fit.meas_beta);
+    for( int y = 0; y < out_roi.rows; ++y ) {
+      double * dst_row = out_roi[y];
+      for( int x = 0; x < out_roi.cols; ++x ) {
+        dst_row[x] = eval_moffat_point(x, y, fit.bg, fit.peak, fit.x0, fit.y0, alpha, fit.meas_beta);
+      }
     }
   }
+
   cv::Mat dst = image.getMat();
   cv::Mat roi_dst = dst(rc);
+
   if( dst.channels() == 1 ) {
     out_roi.convertTo(roi_dst, dst.depth());
   }
@@ -410,18 +620,21 @@ void write_model_or_residual(cv::InputOutputArray image, const cv::Rect & rc,
     cv::merge(chs, roi_dst);
   }
 }
+
 void draw_moffat_overlay(cv::InputOutputArray image, const cv::Rect & rc,
     const c_fit_moffat_profile_routine::moffat_fit_result & fit,
     double global_x0, double global_y0)
 {
   cv::Mat src = image.getMat();
   cv::Mat vis;
+
   if( src.channels() == 1 ) {
     cv::cvtColor(src, vis, cv::COLOR_GRAY2BGR);
   }
   else {
     vis = src.clone();
   }
+
   double max_v = 255.0;
   if( vis.depth() == CV_16U ) {
     max_v = 65535.0;
@@ -432,20 +645,29 @@ void draw_moffat_overlay(cv::InputOutputArray image, const cv::Rect & rc,
       max_v = 1.0;
     }
   }
+
   const cv::Scalar color_roi(0, max_v, 0);
   const cv::Scalar color_fit(0, 0, max_v);
+
   cv::rectangle(vis, rc, color_roi, 1, cv::LINE_AA);
+
   const cv::Point center(cvRound(global_x0), cvRound(global_y0));
   cv::drawMarker(vis, center, color_fit, cv::MARKER_CROSS, 11, 1, cv::LINE_AA);
-  const int radius = std::max(1, cvRound(0.5 * fit.fwhm));
+
+  const int radius = std::max(1, cvRound(0.5 * fit.out_fwhm));
   cv::circle(vis, center, radius, color_fit, 1, cv::LINE_AA);
+
   image.move(vis);
 }
+
 } // namespace
+
 void c_fit_moffat_profile_routine::getcontrols(c_control_list & ctls, const ctlbind_context & ctx)
 {
   ctlbind(ctls, "display_mode", ctx(&this_class::_display_mode),
-      "Output mode: SOURCE, MODEL, or RESIDUAL (data - model)");
+      "Output mode: SOURCE, FILTERED (preview deconvolution), or MODEL");
+  ctlbind(ctls, "filter_gain", ctx(&this_class::_filter_gain),
+      "Target inverse filter gain (> 1) used to optimize filter parameters");
   ctlbind(ctls, "init_fwhm", ctx(&this_class::_init_fwhm), "Initial Moffat FWHM (pixels, > 0)");
   ctlbind(ctls, "init_beta", ctx(&this_class::_init_beta), "Initial Moffat tail exponent beta (> 1)");
   ctlbind(ctls, "fix_beta", ctx(&this_class::_fix_beta), "Keep beta fixed during optimization");
@@ -455,29 +677,37 @@ void c_fit_moffat_profile_routine::getcontrols(c_control_list & ctls, const ctlb
   ctlbind(ctls, "channel", ctx(&this_class::_channel), "Channel index to fit (-1 = mean across channels)");
   ctlbind(ctls, "max_roi_size", ctx(&this_class::_max_roi_size), "Maximum allowed ROI width/height in pixels");
   ctlbind(ctls, "draw_overlay", ctx(&this_class::_draw_overlay),
-      "Draw fitted centroid and FWHM circle on output image");
+      "Draw fitted centroid and output FWHM circle on output image");
 }
+
 bool c_fit_moffat_profile_routine::serialize(c_config_setting settings, bool save)
 {
-  if( base::serialize(settings, save) ) {
-    SERIALIZE_OPTION(settings, save, *this, _display_mode);
-    SERIALIZE_OPTION(settings, save, *this, _init_fwhm);
-    SERIALIZE_OPTION(settings, save, *this, _init_beta);
-    SERIALIZE_OPTION(settings, save, *this, _fix_beta);
-    SERIALIZE_OPTION(settings, save, *this, _min_snr);
-    SERIALIZE_OPTION(settings, save, *this, _max_iterations);
-    SERIALIZE_OPTION(settings, save, *this, _eps);
-    SERIALIZE_OPTION(settings, save, *this, _channel);
-    SERIALIZE_OPTION(settings, save, *this, _max_roi_size);
-    SERIALIZE_OPTION(settings, save, *this, _draw_overlay);
-    return true;
+  if( !base::serialize(settings, save) ) {
+    return false;
   }
-  return false;
+  SERIALIZE_OPTION(settings, save, *this, _display_mode);
+  SERIALIZE_OPTION(settings, save, *this, _filter_gain);
+  SERIALIZE_OPTION(settings, save, *this, _init_fwhm);
+  SERIALIZE_OPTION(settings, save, *this, _init_beta);
+  SERIALIZE_OPTION(settings, save, *this, _fix_beta);
+  SERIALIZE_OPTION(settings, save, *this, _min_snr);
+  SERIALIZE_OPTION(settings, save, *this, _max_iterations);
+  SERIALIZE_OPTION(settings, save, *this, _eps);
+  SERIALIZE_OPTION(settings, save, *this, _channel);
+  SERIALIZE_OPTION(settings, save, *this, _max_roi_size);
+  SERIALIZE_OPTION(settings, save, *this, _draw_overlay);
+  return true;
 }
+
 bool c_fit_moffat_profile_routine::process(cv::InputOutputArray image, cv::InputOutputArray mask)
 {
   if( image.empty() ) {
     return true;
+  }
+
+  if( !std::isfinite(_filter_gain) || _filter_gain <= 1.0 ) {
+    CF_ERROR("Invalid filter_gain=%g: must be finite and > 1.0", _filter_gain);
+    return false;
   }
   if( !std::isfinite(_init_fwhm) || _init_fwhm <= 0.0 ) {
     CF_ERROR("Invalid init_fwhm=%g: must be finite and > 0", _init_fwhm);
@@ -503,12 +733,14 @@ bool c_fit_moffat_profile_routine::process(cv::InputOutputArray image, cv::Input
     CF_ERROR("Invalid max_roi_size=%d: must be >= 5", _max_roi_size);
     return false;
   }
+
   const cv::Mat src = image.getMat();
   if( _channel < -1 || _channel >= src.channels() ) {
     CF_ERROR("Invalid channel=%d: image has %d channel(s) (use -1 for channel mean)",
         _channel, src.channels());
     return false;
   }
+
   if( !mask.empty() ) {
     if( mask.size() != src.size() || mask.channels() != 1 ) {
       CF_ERROR("Invalid mask (%dx%d, ch=%d): must be single-channel %dx%d",
@@ -516,6 +748,7 @@ bool c_fit_moffat_profile_routine::process(cv::InputOutputArray image, cv::Input
       return false;
     }
   }
+
   cv::Rect rc;
   if( !ctlbind_get_roi(&rc) ) {
     CF_ERROR("No ROI selected");
@@ -525,6 +758,7 @@ bool c_fit_moffat_profile_routine::process(cv::InputOutputArray image, cv::Input
     CF_ERROR("Selected ROI is empty (%dx%d)", rc.width, rc.height);
     return false;
   }
+
   const cv::Rect bounds(0, 0, src.cols, src.rows);
   if( (rc & bounds) != rc ) {
     CF_ERROR("Selected ROI (%d,%d %dx%d) exceeds image bounds (%dx%d)",
@@ -555,26 +789,26 @@ bool c_fit_moffat_profile_routine::process(cv::InputOutputArray image, cv::Input
     return false;
   }
   moffat_fit_result fit;
+  cv::Mat1d filtered_roi;
   if( !fit_moffat_patch(patch, patch_mask, _init_fwhm, _init_beta, _fix_beta,
-      _min_snr, _max_iterations, _eps, fit) ) {
+      _min_snr, _filter_gain, _max_iterations, _eps, fit,
+      (_display_mode == DISPLAY_FILTERED) ? &filtered_roi : nullptr) ) {
     return false;
   }
   const double global_x0 = rc.x + fit.x0;
   const double global_y0 = rc.y + fit.y0;
-  const double rel_rmse = (fit.peak > 0.0) ? (100.0 * fit.rmse / fit.peak) : 0.0;
-  CF_DEBUG("Moffat fit [ROI=(%d,%d %dx%d)]: x0=%.3f, y0=%.3f, bg=%.6g, peak=%.6g, "
-      "FWHM=%.3f px, beta=%.3f (alpha=%.3f), RMSE=%.6g (%.2f%% peak; core=%.6g, wings=%.6g, maxErr=%.6g) "
-      "(iters=%d, converged=%d)",
-      rc.x, rc.y, rc.width, rc.height,
-      global_x0, global_y0, fit.bg, fit.peak,
-      fit.fwhm, fit.beta, fit.alpha,
-      fit.rmse, rel_rmse, fit.rmse_core, fit.rmse_wings, fit.max_abs_err,
-      fit.iterations, (int )fit.converged);
+  CF_DEBUG("Moffat inverse optimizer [ROI=(%d,%d %dx%d), gain=%g]: "
+      "Optimal Filter -> FWHM=%.3f, beta=%.3f (out_FWHM=%.3f px, undershoot=%.2f%%) | "
+      "Measured PSF -> x0=%.3f, y0=%.3f, FWHM=%.3f, beta=%.3f, bg=%.6g, peak=%.6g",
+      rc.x, rc.y, rc.width, rc.height, _filter_gain,
+      fit.opt_fwhm, fit.opt_beta, fit.out_fwhm, 100.0 * fit.min_undershoot,
+      global_x0, global_y0, fit.meas_fwhm, fit.meas_beta, fit.bg, fit.peak);
   if( _display_mode != DISPLAY_SOURCE ) {
-    write_model_or_residual(image, rc, patch, fit, _display_mode);
+    write_output_roi(image, rc, fit, filtered_roi, _display_mode);
   }
   if( _draw_overlay ) {
     draw_moffat_overlay(image, rc, fit, global_x0, global_y0);
   }
   return true;
 }
+

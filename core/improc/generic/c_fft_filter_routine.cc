@@ -70,6 +70,7 @@ void c_fft_filter_routine::getcontrols(c_control_list & ctls, const ctlbind_cont
 
     ctlbind_expandable_group(ctls, "Moffat options",
         [&, ctx = CTL_CONTEXT(ctx, moffat)]() {
+          ctlbind(ctls, "target_fwhm: ", CTL_CONTEXT(ctx, target_fwhm), "Target PSF FWHM size in pixels");
           ctlbind(ctls, "fwhm: ", CTL_CONTEXT(ctx, fwhm), "PSF FWHM size in pixels:  PSF ~ (1 + (r / alpha)^2)^(-beta)");
           ctlbind(ctls, "beta: ", CTL_CONTEXT(ctx, beta), "PSF curvature:  PSF ~ (1 + (r / alpha_space)^2)^(-beta)");
           ctlbind(ctls, "gain: ", CTL_CONTEXT(ctx, gain), "");
@@ -176,6 +177,7 @@ bool c_fft_filter_routine::serialize(c_config_setting settings, bool save)
     }
 
     if ( auto group = SERIALIZE_GROUP(settings, save, "MoffatFilter")) {
+      SERIALIZE_OPTION(group, save, moffat, target_fwhm);
       SERIALIZE_OPTION(group, save, moffat, fwhm);
       SERIALIZE_OPTION(group, save, moffat, beta);
       SERIALIZE_OPTION(group, save, moffat, gain);
@@ -277,7 +279,8 @@ bool c_fft_filter_routine::process(cv::InputOutputArray image, cv::InputOutputAr
       updateFilter(_FILTER, F);
     }
     if ( enable_moffat ) {
-      fftGenerateMoffatFilter(F, fftSize, moffat.fwhm, moffat.beta, moffat.gain, moffat.inverse, false);
+      fftGenerateMoffatFilterTargetFWHM(F, fftSize, moffat.fwhm, moffat.beta, moffat.target_fwhm, moffat.gain, moffat.inverse, false);
+      // fftGenerateMoffatFilter(F, fftSize, moffat.fwhm, moffat.beta, moffat.gain, moffat.inverse, false);
       updateFilter(_FILTER, F);
     }
     if ( enable_dual_moffat ) {

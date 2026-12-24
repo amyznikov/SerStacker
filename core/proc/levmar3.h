@@ -10,7 +10,7 @@
  *    May 5, 2024
  *
  *  curvefit-pro:
- *    https://www.standardsapplied.com/curvefit-pro.html
+ *    https://standardsapplied.com
  */
 
 #pragma once
@@ -21,22 +21,19 @@
 #include <limits>
 #include <core/debug.h>
 
-
+template<class _Tp = double>
 class c_levmar3_solver
 {
-  cv::Mat1d H, Hp, v, deltap, temp_d;
-  std::vector<double> newparams;
-
 public:
   struct callback
   {
     /**
-     * User Callback for Hessian Matrix
+     * User Callback for Hessian Matrix (matrix-free Jacobian accumulation)
      *
      * M is number of parameters;
      *
      * Jacobian at point x for parameter Pi :
-     *  J(i) += df(x)/dPi
+     *  J(i) = df(x)/dPi
      *
      * MxM symmetric Hessian Matrix
      *  H(i,j) += J(i)*J(j);
@@ -44,63 +41,37 @@ public:
      * Mx1 vector v
      *  v(i) += J(i)*(f(x) - y)
      *
-     * Typical implementation for f(x) = P0 / (1 + P1 * x):
-     *  df(x) / dP0 = 1 / (1 + P1 * x)
-     *  df(x) / dP1 = -P0 * x / (1 + P1 * x)**2
-     *
-     *  const double P0 = params[0];
-     *  const double P1 = params[1];
-     *  const size_t n = vx.size();
-     *  double rhs = 0;
-     *  double h00 = 0, h01 = 0, h10 = 0, h11 = 0;
-     *  double v0 = 0, v1 = 0;
-     *
-     *  for (size_t i = 0; i < n; ++i) {
-     *
-     *   const double xi = x[i];
-     *   const double yi = y[i];
-     *   const double wi = 1; // point weight
-     *   const double den = 1 / (1 + P1 * xi);
-     *   const double dy = wi * (P0 * den - yi); // wi * (f(xi) - yi)
-     *   rhs += dy * dy;
-     *
-     *   if (H) {
-     *    const double J0 =  wi * den // wi * df(xi)/dP0
-     *    const double J1 = -wi * P0 * xi * den * den; // wi * df(xi)/dP1
-     *    v0 += J0 * dy;
-     *    v1 += J1 * dy;
-     *    h00 += J0 * J0;
-     *    h01 += J0 * J1;
-     *    h10 += J1 * J0;
-     *    h11 += J1 * J1;
-     *   }
-     *  }
-     *
-     *  if ( H ) {
-     *   H->create(2, 2);
-     *   v->create(2, 1);
-     *   (*H)(0,0) = h00;
-     *   (*H)(0,1) = h01;
-     *   (*H)(1,0) = h10;
-     *   (*H)(1,1) = h11;
-     *   (*v)(0, 0) = v0;
-     *   (*v)(1, 0) = v1;
-     *  }
-     *  return (rhs);
+     * Returns sum of squared residuals: rhs = sum((f(x) - y)^2),
+     * or < 0 on failure / invalid parameters.
      */
-    virtual double compute(const std::vector<double> & params, cv::Mat1d * H, cv::Mat1d * v) const = 0;
+    virtual double compute(const std::vector<_Tp> & params,
+        cv::Mat_<_Tp> * H, cv::Mat_<_Tp> * v,
+        int * valid_points = nullptr) const = 0;
+
     virtual ~callback() = default;
   };
 
+  enum STOP_REASON {
+    STOP_REASON_UNKNOWN = 0,
+    STOP_REASON_CONVERGED_RHS,
+    STOP_REASON_CONVERGED_GTOL,
+    STOP_REASON_CONVERGED_XTOL,
+    STOP_REASON_CONVERGED_FTOL,
+    STOP_REASON_BAD_HESSIAN,
+    STOP_REASON_BAD_RHS,
+    STOP_REASON_BAD_DP,
+    STOP_REASON_BAD_LAMBDA,
+    STOP_REASON_NO_IMPROVEMENT,
+    STOP_REASON_MAX_ITERATIONS,
+  };
 
-  c_levmar3_solver()
-  {
-  }
+  c_levmar3_solver() = default;
 
-  c_levmar3_solver(int max_itertions, double eps = 1e-6) :
-      _max_iterations(max_itertions),
-      _epsfn(eps),
-      _epsx(eps)
+  c_levmar3_solver(int max_iterations, _Tp eps = (_Tp)(1e-6)) :
+      _max_iterations(max_iterations),
+      _xtol(eps),
+      _ftol(eps),
+      _gtol(eps)
   {
   }
 
@@ -110,190 +81,325 @@ public:
   {
     _max_iterations = v;
   }
-
   int max_iterations() const
   {
     return _max_iterations;
   }
 
-  void set_epsx(double v)
+  void set_xtol(_Tp v)
   {
-    _epsx = v;
+    _xtol = v;
+  }
+  _Tp xtol() const
+  {
+    return _xtol;
   }
 
-  double epsx() const
+  void set_ftol(_Tp v)
   {
-    return _epsx;
+    _ftol = v;
+  }
+  _Tp ftol() const
+  {
+    return _ftol;
   }
 
-  void set_epsfn(double v)
+  void set_gtol(_Tp v)
   {
-    _epsfn = v;
+    _gtol = v;
+  }
+  _Tp gtol() const
+  {
+    return _gtol;
   }
 
-  double epsfn() const
+  // Backward-compatible aliases
+  void set_epsx(_Tp v)
   {
-    return _epsfn;
+    _xtol = v;
+  }
+  _Tp epsx() const
+  {
+    return _xtol;
   }
 
-  void set_update_step_scale(double v)
+  void set_epsfn(_Tp v)
+  {
+    _ftol = v;
+  }
+  _Tp epsfn() const
+  {
+    return _ftol;
+  }
+
+  void set_update_step_scale(_Tp v)
   {
     _update_step_scale = v;
   }
-
-  double update_step_scale() const
+  _Tp update_step_scale() const
   {
     return _update_step_scale;
   }
 
-  void set_initial_lambda(double v)
+  void set_initial_lambda(_Tp v)
   {
     _initial_lambda = v;
   }
-
-  double initial_lambda() const
+  _Tp initial_lambda() const
   {
     return _initial_lambda;
+  }
+
+  void set_max_lambda(_Tp v)
+  {
+    _max_lambda = v;
+  }
+  _Tp max_lambda() const
+  {
+    return _max_lambda;
   }
 
   void set_decomp_type(cv::DecompTypes v)
   {
     _decomp_type = v;
   }
-
   cv::DecompTypes decomp_type() const
   {
     return _decomp_type;
   }
 
+  bool converged() const
+  {
+    return _converged;
+  }
+  STOP_REASON stop_reason() const
+  {
+    return _stop_reason;
+  }
+  int iterations() const
+  {
+    return _iteration;
+  }
   double rhs() const
   {
     return _errfn;
   }
-
-  virtual int run(callback & cb, std::vector<double> & params)
+  double rmse() const
   {
-    constexpr double machine_eps = std::numeric_limits<double>::epsilon();
+    return _rmse;
+  }
+  double errx() const
+  {
+    return _errx;
+  }
 
-    const int M = params.size();
+  virtual int run(callback & cb, std::vector<_Tp> & params)
+  {
+    constexpr double machine_eps = std::numeric_limits<_Tp>::epsilon();
+    constexpr double safe_min = std::numeric_limits<_Tp>::min();
+
+    const int M = static_cast<int>(params.size());
+    const int max_iterations = std::max(1, _max_iterations);
+    const double xtol = _xtol;
+    const double ftol = _ftol;
+    const double gtol = _gtol;
 
     double lambda = _initial_lambda;
-    double err = 0;
-    double newerr = 0;
-    double dp = 0;
+    double olderr = -1.0;
+    double newerr = -1.0;
+    double dp = -1.0;
+    int valid_points = 0;
+
+    cv::Mat_<_Tp> H, Hp, v, deltap, temp_d;
+    std::vector<_Tp> newparams(M);
 
     _iteration = 0;
+    _converged = false;
+    _stop_reason = STOP_REASON_UNKNOWN;
 
-    while (_iteration < _max_iterations) {
+    while ( _iteration < max_iterations ) {
 
-      err = cb.compute(params, &H, &v);
+      olderr = cb.compute(params, &H, &v, &valid_points);
+      if ( olderr < 0.0 || !std::isfinite(olderr) || H.rows != M || H.cols != M || v.rows != M ) {
+        _stop_reason = STOP_REASON_BAD_HESSIAN;
+        CF_ERROR("c_levmar3_solver: cb.compute() failed: err=%g at iteration %d", olderr, _iteration);
+        break;
+      }
+
+      if ( olderr <= safe_min ) {
+        _converged = true;
+        _stop_reason = STOP_REASON_CONVERGED_RHS;
+        break;
+      }
+
       H.copyTo(Hp);
+
+      // Check gradient stopping criterion
+      if ( gtol > safe_min ) {
+        double g_max_rel = 0.0;
+        const double norm_e = std::sqrt(olderr);
+        for ( int i = 0; i < M; ++i ) {
+          const double diag_H = Hp(i, i);
+          if ( diag_H > safe_min ) {
+            const double rel_g = std::abs(v(i, 0)) / (norm_e * std::sqrt(diag_H));
+            g_max_rel = std::max(g_max_rel, rel_g);
+          }
+        }
+        if ( g_max_rel <= gtol ) {
+          _converged = true;
+          _stop_reason = STOP_REASON_CONVERGED_GTOL;
+          break;
+        }
+      }
+
+      bool step_accepted = false;
 
       /*
        * Solve normal equation for given Jacobian and lambda
-       * */
-      do {
+       */
+      while ( _iteration++ < max_iterations ) {
 
-        ++_iteration;
-
-        /*
-         * Increase diagonal elements by lambda
-         * */
-        for( int i = 0; i < M; ++i ) {
-          H[i][i] = (1 + lambda) * Hp[i][i];
+        for ( int i = 0; i < M; ++i ) {
+          H(i, i) = _Tp((1.0 + lambda) * Hp(i, i));
         }
 
-        /*
-         * Solve system to define delta and define new value of params
-         *  deltap = H.inv() * v
-         *  */
-        if( !cv::solve(H, v, deltap, _decomp_type) ) {
-          CF_ERROR("cv::solve() fails");
-          break;
-        }
-
-
-        cv::scaleAdd(deltap, -_update_step_scale, cv::Mat(params), newparams);
-
-        /* Compute function for newparams */
-        newerr = cb.compute(newparams, nullptr, nullptr);
-
-        /* Check for increments in parameters  */
-        if( (dp = cv::norm(deltap, cv::NORM_INF)) < _epsx ) {
-          // CF_DEBUG("BREAK by eps = %g / %g ", dp, _epsx);
-          break;
-        }
-
-        /*
-         * Compute update to lambda
-         * */
-        // temp_d = 2 * v - Hp * delpatp
-        cv::gemm(Hp, deltap, -1, v, 2, temp_d);
-
-        const double dS = deltap.dot(temp_d);
-        const double rho = (err - newerr) / (std::abs(dS) > machine_eps ? dS : 1);
-
-        if( rho > 0.25 ) {
-          /* Accept new params and decrease lambda ==> Gauss-Newton method */
-          if( lambda > 1e-6 ) {
-            lambda = std::max(1e-6, lambda / 5);
+        if ( !solve_linear_system(H, v, deltap) || deltap.rows != M ) {
+          if ( (lambda *= 10.0) > _max_lambda ) {
+            _stop_reason = STOP_REASON_BAD_LAMBDA;
+            break;
           }
-        }
-        else if( rho > 0.1 ) {
-          // CF_DEBUG(" NO CHANGE lambda->%g", lambda);
-        }
-        else if( lambda < 1 ) { /** Try increase lambda ==> gradient descend */
-          lambda = 1;
-          // CF_DEBUG("  lambda->%g", lambda);
-        }
-        else {
-          lambda *= 10;
-          // CF_DEBUG("  lambda->%g", lambda);
+          continue;
         }
 
-        if( newerr < err ) {
-          // CF_DEBUG("  ACCEPT");
+        dp = cv::norm(deltap, cv::NORM_INF);
+        if ( !std::isfinite(dp) ) {
+          _stop_reason = STOP_REASON_BAD_DP;
+          CF_ERROR("c_levmar3_solver: BAD dp=%g at iteration %d", dp, _iteration);
           break;
         }
 
-      } while (_iteration < _max_iterations);
+        // OpenCV 5 safe update: newparams = params - update_step_scale * deltap
+        const _Tp * dp_ptr = deltap.template ptr<_Tp>();
+        for ( int i = 0; i < M; ++i ) {
+          newparams[i] = _Tp(params[i] - _update_step_scale * dp_ptr[i]);
+        }
 
-      if( newerr < err ) {
-        /*
-         * Accept new params if were not yet accepted
-         * */
-        err = newerr;
+        if ( dp <= xtol ) {
+          const double test_err = cb.compute(newparams, nullptr, nullptr, &valid_points);
+          if ( test_err >= 0.0 && std::isfinite(test_err) && test_err <= olderr ) {
+            std::swap(params, newparams);
+            olderr = test_err;
+          }
+          step_accepted = _converged = true;
+          _stop_reason = STOP_REASON_CONVERGED_XTOL;
+          break;
+        }
+
+        newerr = cb.compute(newparams, nullptr, nullptr, &valid_points);
+        if ( newerr < 0.0 || !std::isfinite(newerr) ) {
+          if ( (lambda *= 10.0) > _max_lambda ) {
+            _stop_reason = STOP_REASON_BAD_RHS;
+            break;
+          }
+          continue;
+        }
+
+        const double delta_error = olderr - newerr;
+        if ( delta_error < 0.0 ) {
+          // Reject step: DO NOT overwrite olderr, Increase lambda and retry.
+          if ( (lambda *= 10.0) > _max_lambda ) {
+            _stop_reason = STOP_REASON_BAD_LAMBDA;
+            break;
+          }
+          continue;
+        }
+
+        // Accept step
+        step_accepted = true;
         std::swap(params, newparams);
+
+        if ( delta_error <= olderr * ftol ) {
+          olderr = newerr;
+          _converged = true;
+          _stop_reason = STOP_REASON_CONVERGED_FTOL;
+          break;
+        }
+
+        // Gain ratio rho (Nielsen / Gavin)
+        cv::gemm(Hp, deltap, -1.0, v, 2.0, temp_d);
+        const double dS = deltap.dot(temp_d);
+        const double rho = (std::abs(dS) > machine_eps) ? (delta_error / dS) : delta_error;
+
+        if ( rho > 0.25 && lambda > 1e-7 ) {
+          lambda = std::max(1e-7, lambda * 0.2);
+        }
+        else if ( rho < 0.01 ) {
+          lambda *= 10.0;
+        }
+
+        olderr = newerr;
+        break;
       }
 
-      if( dp < _epsx ) {
-        CF_DEBUG("BREAK2 by dp=%g epsx_=%g", dp, _epsx);
+      if ( _converged || _stop_reason != STOP_REASON_UNKNOWN ) {
+        break;
+      }
+
+      if ( !step_accepted ) {
+        _stop_reason = STOP_REASON_NO_IMPROVEMENT;
         break;
       }
     }
 
+    if ( _stop_reason == STOP_REASON_UNKNOWN && _iteration >= max_iterations ) {
+      _stop_reason = STOP_REASON_MAX_ITERATIONS;
+    }
+
     _errx = dp;
-    _errfn = err;
-    _rmse = err;// sqrt(err / (_rhs.size() - M));
+    _errfn = olderr;
+    const int dof = std::max(1, (valid_points > 0 ? valid_points : (M + 1)) - M);
+    _rmse = (olderr >= 0.0) ? std::sqrt(olderr / dof) : -1.0;
 
     return _iteration;
   }
 
 protected:
-  double _epsfn = 1e-6;
-  double _epsx = 1e-6;
-  double _update_step_scale = 1;
-  double _initial_lambda = 1e-2;
+  bool solve_linear_system(const cv::Mat_<_Tp> & H, const cv::Mat_<_Tp> & v, cv::Mat_<_Tp> & deltap) const
+  {
+    bool ok = false;
+    try {
+      if ( !(ok = cv::solve(H, v, deltap, _decomp_type)) ) {
+        if ( _decomp_type != cv::DECOMP_SVD ) {
+          ok = cv::solve(H, v, deltap, cv::DECOMP_SVD);
+        }
+      }
+    }
+    catch ( ... ) {
+      ok = false;
+    }
+    return ok;
+  }
 
-  double _errx = -1;
-  double _errfn = -1;
-  double _rmse = -1;
+protected:
+  _Tp _xtol = (_Tp)(1e-6);
+  _Tp _ftol = (_Tp)(1e-6);
+  _Tp _gtol = (_Tp)(1e-6);
+  _Tp _update_step_scale = (_Tp)(1.0);
+  _Tp _initial_lambda = (_Tp)(1e-2);
+  _Tp _max_lambda = (_Tp)(1e8);
+
+  double _errx = -1.0;
+  double _errfn = -1.0;
+  double _rmse = -1.0;
 
   int _max_iterations = 100;
   int _iteration = -1;
-  cv::DecompTypes _decomp_type = cv::DECOMP_EIG;
+  bool _converged = false;
+  STOP_REASON _stop_reason = STOP_REASON_UNKNOWN;
+  cv::DecompTypes _decomp_type = cv::DECOMP_CHOLESKY;
 };
 
-
+typedef c_levmar3_solver<float> c_levmar3f_solver;
+typedef c_levmar3_solver<double> c_levmar3d_solver;
 
 #endif /* __levmar3_h__ */

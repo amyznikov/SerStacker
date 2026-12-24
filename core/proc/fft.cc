@@ -1591,6 +1591,114 @@ bool fftGenerateMoffatFilter(cv::OutputArray dst, const cv::Size & fftSize,
   return true;
 }
 
+//// Space Isotropic Moffat parameterized by observed FWHM and target (restoring) FWHM
+//// alpha = fwhm / (2.0 * sqrt(pow(2.0, 1.0 / beta) - 1.0))
+//// PSF ~ (1 + (r / alpha_space)^2)^(-beta)
+bool fftGenerateMoffatFilterTargetFWHM(cv::OutputArray dst, const cv::Size & fftSize,
+    double fwhm, double beta, double target_fwhm, double gain,
+    bool inverse, bool centerDC)
+{
+  if ( dst.fixedType() && dst.type() != CV_32FC1 ) {
+    CF_ERROR("Bad output fixed type %d. Must be CV_32FC1", dst.type());
+    return false;
+  }
+
+  if ( dst.fixedSize() && dst.size() != fftSize ) {
+    CF_ERROR("Bad output fixed size %dx%d. Must be fftSize=%dx%d", dst.cols(), dst.rows(),
+        fftSize.width, fftSize.height);
+    return false;
+  }
+
+  if ( !std::isfinite(fwhm) || fwhm <= 0.0 ) {
+    CF_ERROR("Invalid fwhm=%g: must be finite and > 0", fwhm);
+    return false;
+  }
+
+  if ( !std::isfinite(beta) || beta <= 1.0001 ) {
+    CF_ERROR("Invalid beta=%g: must be finite and > 1.0001", beta);
+    return false;
+  }
+
+  if ( !std::isfinite(target_fwhm) || target_fwhm < 0.0 ) {
+    CF_ERROR("Invalid target_fwhm=%g: must be finite and >= 0", target_fwhm);
+    return false;
+  }
+
+  if ( !std::isfinite(gain) || gain <= 0.0 ) {
+    CF_ERROR("Invalid gain=%g: must be finite and > 0", gain);
+    return false;
+  }
+
+  dst.create(fftSize, CV_32FC1);
+  cv::Mat1f FILTER = dst.getMatRef();
+
+  const int w = fftSize.width;
+  const int h = fftSize.height;
+  const int cx = w / 2;
+  const int cy = h / 2;
+
+  double eff_fwhm = fwhm;
+  if ( inverse && target_fwhm > 0.0 ) {
+    const double f2 = fwhm * fwhm - target_fwhm * target_fwhm;
+    if ( f2 <= 0.0 ) {
+      FILTER.setTo(1.0f);
+      return true;
+    }
+    eff_fwhm = std::sqrt(f2);
+  }
+
+  const double alpha = eff_fwhm / (2.0 * std::sqrt(std::pow(2.0, 1.0 / beta) - 1.0));
+  const double sx = alpha * CV_PI / w;
+  const double sy = alpha * CV_PI / h;
+
+  const double nu = beta - 1.0;
+  const double norm_factor = std::pow(2.0, 1.0 - nu) / std::tgamma(nu);
+  const double rmax = 40.0 + 2.0 * nu;
+
+  if ( !inverse ) {
+    parallel_for(0, h, [=, &FILTER](const auto & range) {
+      for ( int y = rbegin(range); y < rend(range); ++y ) {
+        float * __restrict dstp = FILTER[y];
+        const int fy = centerDC ? y : (y < cy ? y + cy : y - cy);
+        const double dy = (fy - cy) * sy;
+        const double dy2 = dy * dy;
+        for ( int x = 0; x < w; ++x ) {
+          const int fx = centerDC ? x : (x < cx ? x + cx : x - cx);
+          const double dx = (fx - cx) * sx;
+          const double r = std::sqrt(dx * dx + dy2);
+          const double H = (r <= 0.0) ? 1.0 :
+              ((r > rmax) ? 0.0 : norm_factor * std::pow(r, nu) * std::cyl_bessel_k(nu, r));
+          dstp[x] = float(gain * H);
+        }
+      }
+    });
+  }
+  else {
+    const double eps = 1.0 / (gain * gain);
+    const double num = 1.0 + eps;
+
+    parallel_for(0, h, [=, &FILTER](const auto & range) {
+      for ( int y = rbegin(range); y < rend(range); ++y ) {
+        float * __restrict dstp = FILTER[y];
+        const int fy = centerDC ? y : (y < cy ? y + cy : y - cy);
+        const double dy = (fy - cy) * sy;
+        const double dy2 = dy * dy;
+        for ( int x = 0; x < w; ++x ) {
+          const int fx = centerDC ? x : (x < cx ? x + cx : x - cx);
+          const double dx = (fx - cx) * sx;
+          const double r = std::sqrt(dx * dx + dy2);
+          const double H = (r <= 0.0) ? 1.0 :
+              ((r > rmax) ? 0.0 : norm_factor * std::pow(r, nu) * std::cyl_bessel_k(nu, r));
+          dstp[x] = float(std::sqrt(num / (H * H + eps)));
+        }
+      }
+    });
+  }
+
+  return true;
+}
+
+
 // Space Isotropic Dual-Moffat (Core + Halo) parameterized by core FWHM and relative halo scale
 // PSF_total ~ (1 - halo_weight) * Moffat(fwhm, beta) + halo_weight * Moffat(fwhm * halo_scale, beta2)
 bool fftGenerateDualMoffatFilter(cv::OutputArray dst, const cv::Size & fftSize,

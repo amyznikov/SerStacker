@@ -136,6 +136,7 @@
 #include "feature2d/c_connected_component_selection_routine.h"
 #include "feature2d/c_quick_streak_detector_routine.h"
 #include "feature2d/c_edge_detection_routine.h"
+#include "feature2d/c_fit_moffat_profile_routine.h"
 
 #include "geometry/c_crop_image_routine.h"
 #include "geometry/c_rotate_image_routine.h"
@@ -332,6 +333,8 @@ void c_image_processor_routine::register_all()
     register_class_factory(c_connected_component_selection_routine::class_factory_instance());
     register_class_factory(c_quick_streak_detector_routine::class_factory_instance());
     register_class_factory(c_edge_detection_routine::class_factory_instance());
+    register_class_factory(c_fit_moffat_profile_routine::class_factory_instance());
+
 
     register_class_factory(c_alpha_test_routine::class_factory_instance());
 

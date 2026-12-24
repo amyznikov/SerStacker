@@ -2202,11 +2202,8 @@ bool c_image_stacking_pipeline::save_preprocessed_video(const cv::Mat & current_
     return true;
   }
 
-  c_output_frame_writer & writer =
-      _preprocessed_video_writer;
-
-  const c_output_frame_writer_options & output_opts =
-      _output_options.output_preprocessed_video_options;
+  const c_output_frame_writer_options & output_opts = _output_options.output_preprocessed_video_options;
+  c_output_frame_writer & writer = _preprocessed_video_writer;
 
   const bool fOK =
       add_output_writer(writer, output_opts,
@@ -2236,11 +2233,8 @@ bool c_image_stacking_pipeline::save_sparse_matches_blend_video(int seqindex)
     return true;
   }
 
-  const cv::Mat & referece_image =
-      _frame_registration->reference_feature_image();
-
-  const cv::Mat & current_image =
-      _frame_registration->current_feature_image();
+  const cv::Mat & current_image = _frame_registration->current_feature_image();
+  const cv::Mat & referece_image = _frame_registration->reference_feature_image();
 
   if ( !referece_image.empty() && current_image.size() == referece_image.size() ) {
 
@@ -2251,9 +2245,7 @@ bool c_image_stacking_pipeline::save_sparse_matches_blend_video(int seqindex)
         feature_matcher->matched_current_positions();
 
 
-    c_output_frame_writer & writer =
-        _sparse_match_blend_writer;
-
+    c_output_frame_writer & writer = _sparse_match_blend_writer;
     const c_output_frame_writer_options & output_opts =
         _output_options.output_sparse_match_blend_options;
 
@@ -2279,15 +2271,11 @@ bool c_image_stacking_pipeline::save_sparse_matches_blend_video(int seqindex)
     const size_t n = matched_reference_positions.size();
     for( size_t i = 0; i < n; ++i ) {
 
-      const cv::Point2f & rp =
-          matched_reference_positions[i];
-
-      const cv::Point2f & cp =
-          matched_current_positions[i];
+      const cv::Point2f & rp = matched_reference_positions[i];
+      const cv::Point2f & cp = matched_current_positions[i];
 
       cv::line(display, rp, cp, CV_RGB(32, 255, 32), 1,
           cv::LINE_AA);
-
     }
 
     if( !writer.write(display, cv::noArray(), seqindex) ) {
@@ -2581,28 +2569,18 @@ bool c_image_stacking_pipeline::save_sparse_matches_video(int seqindex)
     return true;
   }
 
-  const cv::Mat & current_feature_image =
-      _frame_registration->current_feature_image();
-
-  const cv::Mat & reference_feature_image =
-      _frame_registration->reference_feature_image();
-
-  const std::vector<cv::Point2f> & cps =
-      sm->matched_current_positions();
-
-  const std::vector<cv::Point2f> & rps =
-      sm->matched_reference_positions();
+  const cv::Mat & current_feature_image = _frame_registration->current_feature_image();
+  const cv::Mat & reference_feature_image = _frame_registration->reference_feature_image();
+  const std::vector<cv::Point2f> & cps = sm->matched_current_positions();
+  const std::vector<cv::Point2f> & rps = sm->matched_reference_positions();
 
   const cv::Size sizes[2] = {
       current_feature_image.size(),
       reference_feature_image.size(),
   };
 
-  const int max_width =
-      std::max(sizes[0].width, sizes[1].width);
-
-  const cv::Size output_frame_size(2 * max_width,
-      sizes[0].height+ sizes[1].height);
+  const int max_width = std::max(sizes[0].width, sizes[1].width);
+  const cv::Size output_frame_size(2 * max_width, sizes[0].height+ sizes[1].height);
 
   cv::Mat3b output_frame(output_frame_size,
       cv::Vec3b(0, 0, 0));
@@ -2638,16 +2616,11 @@ bool c_image_stacking_pipeline::save_sparse_matches_video(int seqindex)
     cv::cvtColor(reference_feature_image, panes[3], cv::COLOR_GRAY2BGR);
   }
 
-  const size_t num_matches =
-      cps.size();
-
+  const size_t num_matches = cps.size();
   for( size_t i = 0; i < num_matches; ++i ) {
 
-    const cv::Point2f cp =
-        cps[i];
-
-    const cv::Point2f rp =
-        rps[i];
+    const cv::Point2f cp = cps[i];
+    const cv::Point2f rp = rps[i];
 
     cv::line(output_frame, cv::Point2f(cp.x + ROI[0].x, cp.y + ROI[0].y),
         cv::Point2f(rp.x + ROI[2].x, rp.y + ROI[2].y),

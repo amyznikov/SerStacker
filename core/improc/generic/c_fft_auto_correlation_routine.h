@@ -106,6 +106,7 @@ protected: // Controlling parameters
   double _csigma = 0;
   double _calpha = 0;
   int _apodizationSize = 0;
+  bool _normalize_correlation_map = false;
   bool _printDebug = false;
 
 protected: // Cached data
@@ -123,6 +124,7 @@ protected: // Cached data
   cv::Mat1f _autoCrossSpectrum;
   cv::Mat1f _autoCorrelationMap;
   SpotGeometry _spot;
+  double _signalEnergy = 0;
   double _crossSpectrumEnergy = 0;
   double _bandpassFilterNorm = 0;
 

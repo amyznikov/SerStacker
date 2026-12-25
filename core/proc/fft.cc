@@ -1507,6 +1507,91 @@ bool fftGenerateGaussianFilter(cv::OutputArray dst, const cv::Size & fftSize, do
   return true;
 }
 
+// Space Isotropic Generalized Frequency Gaussian parameterized by FWHM and shape exponent gamma:
+// H(w) = exp( -((sigma_space * w / sqrt(2))^gamma) ), where sigma_space = fwhm / (2 * sqrt(2 * ln(2)))
+bool fftGenerateGeneralizedGaussianFilter(cv::OutputArray dst, const cv::Size & fftSize,
+    double fwhm, double gamma, double gain,
+    bool inverse, bool centerDC)
+{
+  if ( dst.fixedType() && dst.type() != CV_32FC1 ) {
+    CF_ERROR("Bad output fixed type %d. Must be CV_32FC1", dst.type());
+    return false;
+  }
+
+  if ( dst.fixedSize() && dst.size() != fftSize ) {
+    CF_ERROR("Bad output fixed size %dx%d. Must be fftSize=%dx%d", dst.cols(), dst.rows(),
+        fftSize.width, fftSize.height);
+    return false;
+  }
+
+  dst.create(fftSize, CV_32FC1);
+  cv::Mat1f FILTER = dst.getMatRef();
+
+  if ( fwhm <= 0.0 ) {
+    fwhm = 1.0;
+  }
+  if ( gamma <= 0.1 ) {
+    gamma = 0.1;
+  }
+
+  const int w = fftSize.width;
+  const int h = fftSize.height;
+  const int cx = w / 2;
+  const int cy = h / 2;
+
+  // Convert spatial FWHM to spatial sigma: sigma = FWHM / (2 * sqrt(2 * ln(2)))
+  // With sx = sigma * PI * sqrt(2) / w, at gamma = 2.0: (dx^2 + dy^2)^(gamma/2) == dx^2 + dy^2 (exact Gaussian)
+  constexpr double kFwhmToSigma = 1.0 / 2.3548200450309493;
+  const double sigma_space = fwhm * kFwhmToSigma;
+  const double sx = sigma_space * CV_PI * M_SQRT2 / w;
+  const double sy = sigma_space * CV_PI * M_SQRT2 / h;
+  const double half_gamma = 0.5 * gamma;
+
+  if ( !inverse ) {
+    const float fgain = float(gain);
+    parallel_for(0, h, [=, &FILTER](const auto & range) {
+      for ( int y = rbegin(range); y < rend(range); ++y ) {
+        float * __restrict dstp = FILTER[y];
+        const int fy = centerDC ? y : (y < cy ? y + cy : y - cy);
+        const double dy = (fy - cy) * sy;
+        const double dy2 = dy * dy;
+
+        for ( int x = 0; x < w; ++x ) {
+          const int fx = centerDC ? x : (x < cx ? x + cx : x - cx);
+          const double dx = (fx - cx) * sx;
+          const double r2 = dx * dx + dy2;
+          const double H = (r2 > 0.0) ? std::exp(-std::pow(r2, half_gamma)) : 1.0;
+          dstp[x] = fgain * float(H);
+        }
+      }
+    });
+  }
+  else {
+    const double eps = 1.0 / (gain * gain);
+    const double num = 1.0 + eps;
+
+    parallel_for(0, h, [=, &FILTER](const auto & range) {
+      for ( int y = rbegin(range); y < rend(range); ++y ) {
+        float * __restrict dstp = FILTER[y];
+        const int fy = centerDC ? y : (y < cy ? y + cy : y - cy);
+        const double dy = (fy - cy) * sy;
+        const double dy2 = dy * dy;
+
+        for ( int x = 0; x < w; ++x ) {
+          const int fx = centerDC ? x : (x < cx ? x + cx : x - cx);
+          const double dx = (fx - cx) * sx;
+          const double r2 = dx * dx + dy2;
+          const double H = (r2 > 0.0) ? std::exp(-std::pow(r2, half_gamma)) : 1.0;
+          dstp[x] = float(std::sqrt(num / (H * H + eps)));
+        }
+      }
+    });
+  }
+
+  return true;
+}
+
+
 // Space Isotropic Moffat parameterized by FWHM
 // alpha = fwhm / (2.0 * sqrt(pow(2.0, 1.0 / beta) - 1.0))
 // PSF ~ (1 + (r / alpha_space)^2)^(-beta)
@@ -1583,134 +1668,6 @@ bool fftGenerateMoffatFilter(cv::OutputArray dst, const cv::Size & fftSize,
           const double r = std::sqrt(dx2 + dy2);
           const double H = (r > 0.0) ? (norm_factor * std::pow(r, nu) * std::cyl_bessel_k(nu, r))  : 1.0;
           dstp[x] = std::sqrt((1.0 + eps)/(H * H + eps));
-        }
-      }
-    });
-  }
-
-  return true;
-}
-
-// Space Isotropic Dual-Moffat (Core + Halo) parameterized by core FWHM and relative halo scale
-// PSF_total ~ (1 - halo_weight) * Moffat(fwhm, beta) + halo_weight * Moffat(fwhm * halo_scale, beta2)
-bool fftGenerateDualMoffatFilter(cv::OutputArray dst, const cv::Size & fftSize,
-    double fwhm, double beta,
-    double halo_scale, double beta2, double halo_weight,
-    double gain, bool inverse, bool centerDC)
-{
-  if ( dst.fixedType() && dst.type() != CV_32FC1 ) {
-    CF_ERROR("Bad output fixed type %d. Must be CV_32FC1", dst.type());
-    return false;
-  }
-
-  if ( dst.fixedSize() && dst.size() != fftSize ) {
-    CF_ERROR("Bad output fixed size %dx%d. Must be fftSize=%dx%d", dst.cols(), dst.rows(),
-        fftSize.width, fftSize.height);
-    return false;
-  }
-
-  dst.create(fftSize, CV_32FC1);
-  cv::Mat1f FILTER = dst.getMatRef();
-
-  if ( fwhm <= 0.0 ) {
-    fwhm = 1.0;
-  }
-  if ( beta <= 1.0001 ) {
-    beta = 1.0001;
-  }
-  if ( halo_scale < 1.0 ) {
-    halo_scale = 1.0;
-  }
-  if ( beta2 <= 1.0001 ) {
-    beta2 = 1.0001;
-  }
-
-  const double w2 = std::clamp(halo_weight, 0.0, 1.0);
-  const double w1 = 1.0 - w2;
-
-  const int w = fftSize.width;
-  const int h = fftSize.height;
-  const int cx = w / 2;
-  const int cy = h / 2;
-
-  // Core parameters (Moffat 1)
-  const double alpha1 = fwhm / (2.0 * std::sqrt(std::pow(2.0, 1.0 / beta) - 1.0));
-  const double sx1 = alpha1 * CV_2PI / w;
-  const double sy1 = alpha1 * CV_2PI / h;
-  const double nu1 = beta - 1.0;
-  const double norm1 = w1 * std::pow(2.0, 1.0 - nu1) / std::tgamma(nu1);
-
-  // Halo parameters (Moffat 2)
-  const double fwhm2 = fwhm * halo_scale;
-  const double alpha2 = fwhm2 / (2.0 * std::sqrt(std::pow(2.0, 1.0 / beta2) - 1.0));
-  const double sx2 = alpha2 * CV_2PI / w;
-  const double sy2 = alpha2 * CV_2PI / h;
-  const double nu2 = beta2 - 1.0;
-  const double norm2 = w2 * std::pow(2.0, 1.0 - nu2) / std::tgamma(nu2);
-
-  if ( !inverse ) {
-    parallel_for(0, h, [=, &FILTER](const auto & range) {
-      for ( int y = rbegin(range); y < rend(range); ++y ) {
-        float * __restrict dstp = FILTER[y];
-        const int fy = centerDC ? y : (y < cy ? y + cy : y - cy);
-        const double dy_norm = double(fy - cy);
-
-        const double dy1 = dy_norm * sy1;
-        const double dy2 = dy_norm * sy2;
-        const double dy1_sq = dy1 * dy1;
-        const double dy2_sq = dy2 * dy2;
-
-        for ( int x = 0; x < w; ++x ) {
-          const int fx = centerDC ? x : (x < cx ? x + cx : x - cx);
-          const double dx_norm = double(fx - cx);
-
-          const double dx1 = dx_norm * sx1;
-          const double r1 = std::sqrt(dx1 * dx1 + dy1_sq);
-          const double H1 = (r1 > 0.0) ? (norm1 * std::pow(r1, nu1) * std::cyl_bessel_k(nu1, r1)) : w1;
-
-          double H2 = 0.0;
-          if ( w2 > 0.0 ) {
-            const double dx2 = dx_norm * sx2;
-            const double r2 = std::sqrt(dx2 * dx2 + dy2_sq);
-            H2 = (r2 > 0.0) ? (norm2 * std::pow(r2, nu2) * std::cyl_bessel_k(nu2, r2)) : w2;
-          }
-
-          dstp[x] = float(gain * (H1 + H2));
-        }
-      }
-    });
-  }
-  else {
-    const double eps = 1.0 / (gain * gain);
-
-    parallel_for(0, h, [=, &FILTER](const auto & range) {
-      for ( int y = rbegin(range); y < rend(range); ++y ) {
-        float * __restrict dstp = FILTER[y];
-        const int fy = centerDC ? y : (y < cy ? y + cy : y - cy);
-        const double dy_norm = double(fy - cy);
-
-        const double dy1 = dy_norm * sy1;
-        const double dy2 = dy_norm * sy2;
-        const double dy1_sq = dy1 * dy1;
-        const double dy2_sq = dy2 * dy2;
-
-        for ( int x = 0; x < w; ++x ) {
-          const int fx = centerDC ? x : (x < cx ? x + cx : x - cx);
-          const double dx_norm = double(fx - cx);
-
-          const double dx1 = dx_norm * sx1;
-          const double r1 = std::sqrt(dx1 * dx1 + dy1_sq);
-          const double H1 = (r1 > 0.0) ? (norm1 * std::pow(r1, nu1) * std::cyl_bessel_k(nu1, r1)) : w1;
-
-          double H2 = 0.0;
-          if ( w2 > 0.0 ) {
-            const double dx2 = dx_norm * sx2;
-            const double r2 = std::sqrt(dx2 * dx2 + dy2_sq);
-            H2 = (r2 > 0.0) ? (norm2 * std::pow(r2, nu2) * std::cyl_bessel_k(nu2, r2)) : w2;
-          }
-
-          const double H = H1 + H2;
-          dstp[x] = float(std::sqrt((1.0 + eps) / (H * H + eps)));
         }
       }
     });
@@ -4276,7 +4233,7 @@ double fftCrossSpectrumWeightedCmplx(
  * @param[out] _autoCrossSpectrum Output filtered autocorrelation spectrum matrix of type CV_32FC1
  *                                in CCS format.
  *
- * @return double The total integrated bandpass energy of the filtered spectrum,
+ * @return double The squared total integrated bandpass energy of the filtered spectrum,
  */
 double fftAutoCrossSpectrumWeightedCCS(cv::InputArray _ccsSpectrum, const cv::Mat1f & filter,
     cv::OutputArray _autoCrossSpectrum)
@@ -4323,10 +4280,10 @@ double fftAutoCrossSpectrumWeightedCCS(cv::InputArray _ccsSpectrum, const cv::Ma
   const size_t cross_stride = autoCrossSpectrum.step;
 
   alignas(std::hardware_destructive_interference_size)
-    std::atomic<float> total_energy(0.0f);
+    std::atomic<double> total_energy(0.0);
 
   parallel_for(0, rows, [=, &total_energy](const auto & range) {
-    float local_energy = 0.0f;
+    double local_energy = 0.0;
 
     for (int y = rbegin(range); y < rend(range); ++y) {
       const float * srcp = (const float *)(ccs_base + y * ccs_stride);
@@ -4338,83 +4295,94 @@ double fftAutoCrossSpectrumWeightedCCS(cv::InputArray _ccsSpectrum, const cv::Ma
         float mag2 = 0.0f;
 
         if (y == 0) {
-          // DC component (0,0) — purely real
+          // DC component (0,0) — purely real, weight = 1
           const float re = srcp[0];
           const float gw = ((const float *)(flt_base + 0 * flt_stride))[0];
-          mag2 = gw * re * re;
-          local_energy += mag2 * mag2;
+          const float p = re * re;
+          mag2 = gw * p;
+          local_energy += std::abs(gw) * p;
         }
         else if (has_even_rows && y == rows - 1) {
-          // Vertical Nyquist (rows/2, 0) — purely real
+          // Vertical Nyquist (rows/2, 0) — purely real, weight = 1
           const float re = srcp[0];
           const float gw = ((const float *)(flt_base + (rows / 2) * flt_stride))[0];
-          mag2 = gw * re * re;
-          local_energy += 2 * mag2 * mag2;
+          const float p = re * re;
+          mag2 = gw * p;
+          local_energy += std::abs(gw) * p;
         }
         else if ( y & 1 ) {
-          // Intermediate frequencies for X-axis = 0. Link the Re row and the Im row.
-          // Uneven rows store Re
-          const int r_idx = (y + 0);
-          const int i_idx = (y + 1);
+          // Intermediate frequencies for X-axis = 0 (weight = 2 for conjugate pair)
+          const int r_idx = y;
+          const int i_idx = y + 1;
           const int true_freq_y = (r_idx + 1) / 2;
-          const float re = ((const float *)(ccs_base + r_idx * ccs_stride))[0];// Re
-          const float im = ((const float *)(ccs_base + i_idx * ccs_stride))[0];// Im
+          const float re = ((const float *)(ccs_base + r_idx * ccs_stride))[0];
+          const float im = ((const float *)(ccs_base + i_idx * ccs_stride))[0];
           const float gw = ((const float *)(flt_base + true_freq_y * flt_stride))[0];
-          mag2 = gw * (re * re + im * im);
-          local_energy += 2 * mag2 * mag2;
+          const float p = re * re + im * im;
+          mag2 = gw * p;
+          local_energy += 2.0 * std::abs(gw) * p;
         }
         cross[0] = mag2;
       }
 
-      // internal complex columns (X = 1 ... half_cols - 1)
+      // Internal complex columns (X = 1 ... half_cols - 1), weight = 2
       const int half_cols = (cols + 1) / 2;
       for (int x = 1; x < half_cols; ++x) {
         const float gw = fltp[x];
         const float re = srcp[2 * x - 1];
         const float im = srcp[2 * x];
-        const float mag2 = gw * (re * re + im * im);
-        local_energy += 2 * mag2 * mag2;
+        const float p = re * re + im * im;
+        const float mag2 = gw * p;
+        local_energy += 2.0 * std::abs(gw) * p;
         cross[2 * x - 1] = mag2;
         cross[2 * x] = 0.0f;
       }
 
-      // Nyquist column X = N/2 If cols is even, the physical index is cols - 1.
+      // Nyquist column X = N/2 (if cols is even)
       if (has_even_cols) {
         const int last_ccs_col = cols - 1;
         const int x = cols / 2;
         float mag2 = 0.0f;
 
         if (y == 0) {
+          // Pure real (0, N/2), weight = 1
           const float re = srcp[last_ccs_col];
           const float gw = ((const float *)(flt_base + 0 * flt_stride))[x];
-          mag2 = gw * re * re;
+          const float p = re * re;
+          mag2 = gw * p;
+          local_energy += std::abs(gw) * p;
         }
         else if (has_even_rows && y == rows - 1) {
+          // Pure real (M/2, N/2), weight = 1
           const float re = srcp[last_ccs_col];
           const float gw = ((const float *)(flt_base + (rows / 2) * flt_stride))[x];
-          mag2 = re * re * gw;
+          const float p = re * re;
+          mag2 = gw * p;
+          local_energy += std::abs(gw) * p;
         }
-        else if ( (y & 1)) {
-          // Uneven rows store Re
-          const int r_idx = (y + 0);
-          const int i_idx = (y + 1);
+        else if ( y & 1 ) {
+          // Intermediate complex frequencies along X = N/2 (weight = 2 for conjugate pair)
+          const int r_idx = y;
+          const int i_idx = y + 1;
           const int true_freq_y = (r_idx + 1) / 2;
           const float re = ((const float *)(ccs_base + r_idx * ccs_stride))[last_ccs_col];
           const float im = ((const float *)(ccs_base + i_idx * ccs_stride))[last_ccs_col];
           const float gw = ((const float *)(flt_base + true_freq_y * flt_stride))[x];
-          mag2 = gw * (re * re + im * im);
+          const float p = re * re + im * im;
+          mag2 = gw * p;
+          local_energy += 2.0 * std::abs(gw) * p;
         }
-        local_energy += mag2 * mag2;
         cross[last_ccs_col] = mag2;
       }
     }
 
-    float current = total_energy.load(std::memory_order_relaxed);
+    double current = total_energy.load(std::memory_order_relaxed);
     while (!total_energy.compare_exchange_weak(current, current + local_energy,
             std::memory_order_relaxed));
   });
 
-  return total_energy.load();
+  const double E = total_energy.load();
+  return E * E;
 }
 
 /**

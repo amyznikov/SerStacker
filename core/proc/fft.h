@@ -104,6 +104,14 @@ bool fftGenerateGaussianFilter(cv::OutputArray dst, const cv::Size & fftSize,
     double sigma_space = 2.0, double gain = 1.0,
     bool centerDC = true);
 
+// Space Isotropic Generalized Frequency Gaussian parameterized by FWHM and shape exponent gamma:
+// H(w) = exp( -((sigma_space * w / sqrt(2))^gamma) ), where sigma_space = fwhm / (2 * sqrt(2 * ln(2)))
+// gamma = 2.0 -> standard Gaussian, gamma = 5/3 -> Kolmogorov turbulence, gamma = 1.0 -> Cauchy/Lorentz
+bool fftGenerateGeneralizedGaussianFilter(cv::OutputArray dst, const cv::Size & fftSize,
+    double fwhm, double gamma, double gain,
+    bool inverse, bool centerDC);
+
+
 // Space Isotropic Exponential
 // PSF ~ exp(-r / lambda_space)
 bool fftGenerateExponentialFilter(cv::OutputArray dst, const cv::Size & fftSize,
@@ -126,13 +134,6 @@ bool fftGenerateButterworthBandFilter(cv::OutputArray dst, const cv::Size & fftS
 bool fftGenerateMoffatFilter(cv::OutputArray dst, const cv::Size & fftSize,
     double fwhm, double beta, double gain,
     bool inverse, bool centerDC);
-
-// Space Isotropic Dual-Moffat (Core + Halo) parameterized by core FWHM and relative halo scale
-// PSF_total ~ (1 - halo_weight) * Moffat(fwhm, beta) + halo_weight * Moffat(fwhm * halo_scale, beta2)
-bool fftGenerateDualMoffatFilter(cv::OutputArray dst, const cv::Size & fftSize,
-    double fwhm, double beta,
-    double halo_scale, double beta2, double halo_weight,
-    double gain, bool inverse, bool centerDC);
 
 bool fftGenerateLaplacianFilter(cv::OutputArray dst, const cv::Size & fftSize, double gain = 1.0,
     bool centerDC = true);

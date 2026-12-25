@@ -265,13 +265,20 @@ bool c_fft_auto_correlation_routine::setCurrentImage(cv::InputArray currentImage
       _currentValidSize,
       _currentCropOffset);
 
-  if (_apodizationSize > 0) {
-    applyApodization(_scaledCurrentImage, _scaledCurrentMask,
-        _currentValidSize);
+//  const cv::Rect validROI(0, 0, _currentValidSize.width, _currentValidSize.height);
+//  const cv::Mat1f activeImg = _scaledCurrentImage(validROI);
+//  const cv::Mat1b activeMsk = _scaledCurrentMask(validROI);
+//  if ( _normalize_correlation_map ) {
+//    const cv::Scalar meanVal = cv::mean(activeImg, activeMsk);
+//    cv::subtract(activeImg, meanVal, activeImg, activeMsk);
+//  }
+
+  if ( _apodizationSize > 0 ) {
+    applyApodization(_scaledCurrentImage, _scaledCurrentMask, _currentValidSize);
   }
 
-  cv::dft(_scaledCurrentImage, _currentSpectrum,
-      cv::DFT_REAL_OUTPUT);
+  _signalEnergy = cv::norm(_scaledCurrentImage, cv::NORM_L2SQR);
+  cv::dft(_scaledCurrentImage, _currentSpectrum, cv::DFT_REAL_OUTPUT);
 
   return true;
 }
@@ -343,6 +350,8 @@ void c_fft_auto_correlation_routine::computeCorrelationMap()
           _bandpassFilter,
           _autoCrossSpectrum);
 
+  _crossSpectrumEnergy = std::sqrt(_crossSpectrumEnergy);
+
   cv::idft(_autoCrossSpectrum, _autoCorrelationMap,
       cv::DFT_REAL_OUTPUT);
 }
@@ -376,7 +385,8 @@ bool c_fft_auto_correlation_routine::analyzeSpotGeometry()
       std::numeric_limits<float>::min();
 
   _spot.radius = R;
-  _spot.peak = 1024.0 * _autoCorrelationMap(cy, cx) / std::sqrt(_fftSize.area() * _crossSpectrumEnergy);
+  //_spot.peak = 1024.0 * _autoCorrelationMap(cy, cx) / std::sqrt(_fftSize.area() * _crossSpectrumEnergy);
+  _spot.peak = _autoCorrelationMap(cy, cx);
 
   if( m.m00 > safety_thresh ) {
     const double mu20 = m.mu20 / m.m00;
@@ -425,6 +435,7 @@ bool c_fft_auto_correlation_routine::serialize(c_config_setting settings, bool s
     SERIALIZE_OPTION(settings, save, *this, _csigma);
     SERIALIZE_OPTION(settings, save, *this, _calpha);
     SERIALIZE_OPTION(settings, save, *this, _apodizationSize);
+    SERIALIZE_OPTION(settings, save, *this, _normalize_correlation_map);
     return true;
   }
   return false;
@@ -433,6 +444,8 @@ bool c_fft_auto_correlation_routine::serialize(c_config_setting settings, bool s
 void c_fft_auto_correlation_routine::getcontrols(c_control_list & ctls, const ctlbind_context & ctx)
 {
   ctlbind(ctls, "Display", CTL_CONTEXT(ctx, _display), "Select image to display");
+  ctlbind(ctls, "normalized", CTL_CONTEXT(ctx, _normalize_correlation_map),
+      "Normalize correlation map to [-1..1] Pearson correlation coefficient (peak = 1.0)");
   ctlbind(ctls, "downscaleFactor", ctx,  &this_class::downscaleFactor, &this_class::set_downscaleFactor, "");
   ctlbind(ctls, "gsigma", ctx,  &this_class::gsigma, &this_class::set_gsigma, "");
   ctlbind(ctls, "csigma", ctx,  &this_class::csigma, &this_class::set_csigma, "");
@@ -460,15 +473,24 @@ bool c_fft_auto_correlation_routine::process(cv::InputOutputArray image, cv::Inp
       CF_ERROR("analyzeSpotGeometry() fails");
     }
     else {
-      CF_DEBUG("\nSpot: R=%3g peak = %8.3f fwhm = %7.3f x%7.3f angle = %7.3f ecc = %6.3f\n",
-          _spot.radius, _spot.peak, _spot.fwhm_x, _spot.fwhm_y, _spot.angle, _spot.eccentricity);
+
+      CF_DEBUG("\nSpot: R=%3g peak = %8.3f fwhm = %7.3f x%7.3f angle = %7.3f ecc = %6.3f _crossSpectrumEnergy=%g _signalEnergy=%g\n",
+          _spot.radius, _spot.peak, _spot.fwhm_x, _spot.fwhm_y, _spot.angle, _spot.eccentricity,
+          _crossSpectrumEnergy, _signalEnergy);
     }
   }
 
   switch (_display) {
     case DISPLAY_CORRELATION_MAP: {
-      const double combinedScale = 1024.0 / std::sqrt(_fftSize.area() * _crossSpectrumEnergy);
-      _autoCorrelationMap.convertTo(image, CV_32F, combinedScale);
+      if ( !_normalize_correlation_map ) {
+        _autoCorrelationMap.copyTo(image);
+      }
+      else {
+        //        const double scale = 1. / std::sqrt(_fftSize.area() * _crossSpectrumEnergy);
+        //const double scale = 1.0;// / std::sqrt(_fftSize.area());
+        const double scale = 1.0 / _crossSpectrumEnergy;
+        _autoCorrelationMap.convertTo(image, CV_32F, scale);
+      }
       mask.release();
       break;
     }

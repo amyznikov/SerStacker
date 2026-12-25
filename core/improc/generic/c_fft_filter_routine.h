@@ -49,10 +49,10 @@ protected:
   bool _lumaOnly = false;
 
   bool enable_gaussian = false;
+  bool enable_generalized_gaussian = false;
   bool enable_exponential = false;
   bool enable_laplacian = false;
   bool enable_moffat = false;
-  bool enable_dual_moffat = false;
   bool enable_ramp = false;
   bool enable_butterworth = false;
   bool enable_butterband = false;
@@ -65,6 +65,13 @@ protected:
     double sigma = 1;
     double gain = 1;
   } gaussian;
+
+  struct c_generalized_gaussian_filter_opts {
+    double fwhm = 3.5;
+    double gamma = 1.67;
+    double gain = 1;
+    bool inverse = false;
+  } generalized_gaussian;
 
   struct c_exponential_filter_opts {
     double lambda = 1;
@@ -81,16 +88,6 @@ protected:
     double gain = 1;
     bool inverse = false;
   } moffat;
-
-  struct c_dual_moffat_filter_opts {
-    double fwhm = 2.5;
-    double beta = 2.5;
-    double halo_scale = 2.5;
-    double beta2 = 2.5;
-    double halo_weight = 0;
-    double gain = 1;
-    bool inverse = false;
-  } dual_moffat;
 
   struct c_ramp_filter_opts {
     double gain = 1;

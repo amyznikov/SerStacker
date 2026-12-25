@@ -36,10 +36,10 @@ void c_fft_filter_routine::getcontrols(c_control_list & ctls, const ctlbind_cont
 
   ctlbind_expandable_group(ctls, "Enabled Filters",[&]() {
     ctlbind(ctls, "gaussian:", CTL_CONTEXT(ctx, enable_gaussian), "");
+    ctlbind(ctls, "generalized_gaussian:", CTL_CONTEXT(ctx, enable_generalized_gaussian), "");
     ctlbind(ctls, "exponential:", CTL_CONTEXT(ctx, enable_exponential), "");
     ctlbind(ctls, "laplacian:", CTL_CONTEXT(ctx, enable_laplacian), "");
     ctlbind(ctls, "moffat:", CTL_CONTEXT(ctx, enable_moffat), "");
-    ctlbind(ctls, "dual_moffat:", CTL_CONTEXT(ctx, enable_dual_moffat), "");
     ctlbind(ctls, "ramp:", CTL_CONTEXT(ctx, enable_ramp), "");
     ctlbind(ctls, "butterworth:", CTL_CONTEXT(ctx, enable_butterworth), "");
     ctlbind(ctls, "butterband:", CTL_CONTEXT(ctx, enable_butterband), "");
@@ -57,6 +57,14 @@ void c_fft_filter_routine::getcontrols(c_control_list & ctls, const ctlbind_cont
           ctlbind(ctls, "gain: ", CTL_CONTEXT(ctx, gain), "");
         });
 
+    ctlbind_expandable_group(ctls, "Generalized Gaussian options",
+        [&, ctx = CTL_CONTEXT(ctx, generalized_gaussian)]() {
+          ctlbind(ctls, "fwhm [px]: ", CTL_CONTEXT(ctx, fwhm), "PSF FWHM size in pixels: H(w) = exp(-((sigma * w)^gamma))");
+          ctlbind(ctls, "gamma: ", CTL_CONTEXT(ctx, gamma), "Falloff exponent (2.0 = Gaussian, 1.67 = Kolmogorov, 1.0 = Cauchy)");
+          ctlbind(ctls, "gain: ", CTL_CONTEXT(ctx, gain), "");
+          ctlbind(ctls, "inverse: ", CTL_CONTEXT(ctx, inverse), "");
+        });
+
     ctlbind_expandable_group(ctls, "Exponential options",
         [&, ctx = CTL_CONTEXT(ctx, exponential)]() {
           ctlbind(ctls, "lambda [px]: ", CTL_CONTEXT(ctx, lambda), "Exponential blur sigma");
@@ -72,17 +80,6 @@ void c_fft_filter_routine::getcontrols(c_control_list & ctls, const ctlbind_cont
         [&, ctx = CTL_CONTEXT(ctx, moffat)]() {
           ctlbind(ctls, "fwhm: ", CTL_CONTEXT(ctx, fwhm), "PSF FWHM size in pixels:  PSF ~ (1 + (r / alpha)^2)^(-beta)");
           ctlbind(ctls, "beta: ", CTL_CONTEXT(ctx, beta), "PSF curvature:  PSF ~ (1 + (r / alpha_space)^2)^(-beta)");
-          ctlbind(ctls, "gain: ", CTL_CONTEXT(ctx, gain), "");
-          ctlbind(ctls, "inverse: ", CTL_CONTEXT(ctx, inverse), "");
-        });
-
-    ctlbind_expandable_group(ctls, "Dual Moffat options",
-        [&, ctx = CTL_CONTEXT(ctx, dual_moffat)]() {
-          ctlbind(ctls, "fwhm: ", CTL_CONTEXT(ctx, fwhm), "PSF FWHM size in pixels:  PSF ~ (1 + (r / alpha)^2)^(-beta)");
-          ctlbind(ctls, "beta: ", CTL_CONTEXT(ctx, beta), "PSF curvature:  PSF ~ (1 + (r / alpha_space)^2)^(-beta)");
-          ctlbind(ctls, "halo_scale: ", CTL_CONTEXT(ctx, halo_scale), "");
-          ctlbind(ctls, "beta2: ", CTL_CONTEXT(ctx, beta2), "");
-          ctlbind(ctls, "halo_weight: ", CTL_CONTEXT(ctx, halo_weight), "");
           ctlbind(ctls, "gain: ", CTL_CONTEXT(ctx, gain), "");
           ctlbind(ctls, "inverse: ", CTL_CONTEXT(ctx, inverse), "");
         });
@@ -130,11 +127,6 @@ void c_fft_filter_routine::getcontrols(c_control_list & ctls, const ctlbind_cont
           ctlbind(ctls, "bwrc: ", CTL_CONTEXT(ctx, bwrc), "Butterworth cutoff");
           ctlbind(ctls, "bworder: ", CTL_CONTEXT(ctx, bworder), "Butterworth order");
         });
-
-//    ctlbind_expandable_group(ctls, "Laplacian lpass options",
-//        [&, ctx = CTL_CONTEXT(ctx, laplacian_lpass )]() {
-//          ctlbind(ctls, "gain: ", CTL_CONTEXT(ctx, gain), "");
-//        });
   });
 }
 
@@ -148,10 +140,10 @@ bool c_fft_filter_routine::serialize(c_config_setting settings, bool save)
 
     if ( auto group = SERIALIZE_GROUP(settings, save, "EnabedFilters")) {
       SERIALIZE_OPTION(group, save, *this, enable_gaussian);
+      SERIALIZE_OPTION(group, save, *this, enable_generalized_gaussian);
       SERIALIZE_OPTION(group, save, *this, enable_exponential);
       SERIALIZE_OPTION(group, save, *this, enable_laplacian);
       SERIALIZE_OPTION(group, save, *this, enable_moffat);
-      SERIALIZE_OPTION(group, save, *this, enable_dual_moffat);
       SERIALIZE_OPTION(group, save, *this, enable_ramp);
       SERIALIZE_OPTION(group, save, *this, enable_butterworth);
       SERIALIZE_OPTION(group, save, *this, enable_butterband);
@@ -164,6 +156,13 @@ bool c_fft_filter_routine::serialize(c_config_setting settings, bool save)
     if ( auto group = SERIALIZE_GROUP(settings, save, "GaussianFilter")) {
       SERIALIZE_OPTION(group, save, gaussian, sigma);
       SERIALIZE_OPTION(group, save, gaussian, gain);
+    }
+
+    if ( auto group = SERIALIZE_GROUP(settings, save, "GeneralizedGaussianFilter")) {
+      SERIALIZE_OPTION(group, save, generalized_gaussian, fwhm);
+      SERIALIZE_OPTION(group, save, generalized_gaussian, gamma);
+      SERIALIZE_OPTION(group, save, generalized_gaussian, gain);
+      SERIALIZE_OPTION(group, save, generalized_gaussian, inverse);
     }
 
     if ( auto group = SERIALIZE_GROUP(settings, save, "ExponentialFilter")) {
@@ -180,16 +179,6 @@ bool c_fft_filter_routine::serialize(c_config_setting settings, bool save)
       SERIALIZE_OPTION(group, save, moffat, beta);
       SERIALIZE_OPTION(group, save, moffat, gain);
       SERIALIZE_OPTION(group, save, moffat, inverse);
-    }
-
-    if ( auto group = SERIALIZE_GROUP(settings, save, "DualMoffatFilter")) {
-      SERIALIZE_OPTION(group, save, dual_moffat, fwhm);
-      SERIALIZE_OPTION(group, save, dual_moffat, beta);
-      SERIALIZE_OPTION(group, save, dual_moffat, halo_scale);
-      SERIALIZE_OPTION(group, save, dual_moffat, beta2);
-      SERIALIZE_OPTION(group, save, dual_moffat, halo_weight);
-      SERIALIZE_OPTION(group, save, dual_moffat, gain);
-      SERIALIZE_OPTION(group, save, dual_moffat, inverse);
     }
 
     if ( auto group = SERIALIZE_GROUP(settings, save, "GradientFilter")) {
@@ -268,6 +257,13 @@ bool c_fft_filter_routine::process(cv::InputOutputArray image, cv::InputOutputAr
       fftGenerateGaussianFilter(F, fftSize, gaussian.sigma, gaussian.gain, false);
       updateFilter(_FILTER, F);
     }
+
+    if ( enable_generalized_gaussian ) {
+      fftGenerateGeneralizedGaussianFilter(F, fftSize, generalized_gaussian.fwhm,
+          generalized_gaussian.gamma, generalized_gaussian.gain, generalized_gaussian.inverse, false);
+      updateFilter(_FILTER, F);
+    }
+
     if ( enable_exponential ) {
       fftGenerateExponentialFilter(F, fftSize, exponential.lambda, exponential.gain, false);
       updateFilter(_FILTER, F);
@@ -278,12 +274,6 @@ bool c_fft_filter_routine::process(cv::InputOutputArray image, cv::InputOutputAr
     }
     if ( enable_moffat ) {
       fftGenerateMoffatFilter(F, fftSize, moffat.fwhm, moffat.beta, moffat.gain, moffat.inverse, false);
-      updateFilter(_FILTER, F);
-    }
-    if ( enable_dual_moffat ) {
-      fftGenerateDualMoffatFilter(F, fftSize, dual_moffat.fwhm, dual_moffat.beta,
-          dual_moffat.halo_scale, dual_moffat.beta2, dual_moffat.halo_weight,
-          dual_moffat.gain, dual_moffat.inverse, false);
       updateFilter(_FILTER, F);
     }
     if ( enable_ramp ) {

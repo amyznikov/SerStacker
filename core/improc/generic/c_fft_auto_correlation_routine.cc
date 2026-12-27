@@ -255,7 +255,7 @@ bool c_fft_auto_correlation_routine::setCurrentImage(cv::InputArray currentImage
 
   cv::Mat smallImage, smallMask;
   const double scale = 1.0 / _downscaleFactor;
-  cv::resize(currentImage, smallImage, cv::Size(0, 0), scale, scale, cv::INTER_AREA);
+  cv::resize(_currentImage, smallImage, cv::Size(0, 0), scale, scale, cv::INTER_AREA);
   if (!currentMask.empty()) {
     cv::resize(currentMask, smallMask, cv::Size(0, 0), scale, scale, cv::INTER_NEAREST);
   }
@@ -265,13 +265,13 @@ bool c_fft_auto_correlation_routine::setCurrentImage(cv::InputArray currentImage
       _currentValidSize,
       _currentCropOffset);
 
-//  const cv::Rect validROI(0, 0, _currentValidSize.width, _currentValidSize.height);
-//  const cv::Mat1f activeImg = _scaledCurrentImage(validROI);
-//  const cv::Mat1b activeMsk = _scaledCurrentMask(validROI);
-//  if ( _normalize_correlation_map ) {
-//    const cv::Scalar meanVal = cv::mean(activeImg, activeMsk);
-//    cv::subtract(activeImg, meanVal, activeImg, activeMsk);
-//  }
+  const cv::Rect validROI(0, 0, _currentValidSize.width, _currentValidSize.height);
+  const cv::Mat1f activeImg = _scaledCurrentImage(validROI);
+  const cv::Mat1b activeMsk = _scaledCurrentMask(validROI);
+  if ( _normalize_correlation_map ) {
+    const cv::Scalar meanVal = cv::mean(activeImg, activeMsk);
+    cv::subtract(activeImg, meanVal, activeImg, activeMsk);
+  }
 
   if ( _apodizationSize > 0 ) {
     applyApodization(_scaledCurrentImage, _scaledCurrentMask, _currentValidSize);
@@ -350,8 +350,6 @@ void c_fft_auto_correlation_routine::computeCorrelationMap()
           _bandpassFilter,
           _autoCrossSpectrum);
 
-  _crossSpectrumEnergy = std::sqrt(_crossSpectrumEnergy);
-
   cv::idft(_autoCrossSpectrum, _autoCorrelationMap,
       cv::DFT_REAL_OUTPUT);
 }
@@ -371,7 +369,7 @@ bool c_fft_auto_correlation_routine::analyzeSpotGeometry()
   const double Rspot = sgsigma;
 
   // ROI around the central pixel
-  const int R = std::max(3, cvCeil(Rspot));
+  const int R = std::max(4, cvCeil(Rspot));
   const int RSIZE = 2 * R + 1;
   const cv::Rect ROI = cv::Rect(cx - R, cy - R, RSIZE, RSIZE) & cv::Rect(0, 0, cols, rows);
   const cv::Mat1f roi = _autoCorrelationMap(ROI);

@@ -37,6 +37,7 @@ void c_fft_filter_routine::getcontrols(c_control_list & ctls, const ctlbind_cont
   ctlbind_expandable_group(ctls, "Enabled Filters",[&]() {
     ctlbind(ctls, "gaussian:", CTL_CONTEXT(ctx, enable_gaussian), "");
     ctlbind(ctls, "generalized_gaussian:", CTL_CONTEXT(ctx, enable_generalized_gaussian), "");
+    ctlbind(ctls, "fractional_log_band:", CTL_CONTEXT(ctx, enable_fractional_log_band), "");
     ctlbind(ctls, "exponential:", CTL_CONTEXT(ctx, enable_exponential), "");
     ctlbind(ctls, "laplacian:", CTL_CONTEXT(ctx, enable_laplacian), "");
     ctlbind(ctls, "moffat:", CTL_CONTEXT(ctx, enable_moffat), "");
@@ -63,6 +64,13 @@ void c_fft_filter_routine::getcontrols(c_control_list & ctls, const ctlbind_cont
           ctlbind(ctls, "gamma: ", CTL_CONTEXT(ctx, gamma), "Falloff exponent (2.0 = Gaussian, 1.67 = Kolmogorov, 1.0 = Cauchy)");
           ctlbind(ctls, "gain: ", CTL_CONTEXT(ctx, gain), "");
           ctlbind(ctls, "inverse: ", CTL_CONTEXT(ctx, inverse), "");
+        });
+
+    ctlbind_expandable_group(ctls, "Fractional LoG Band options",
+        [&, ctx = CTL_CONTEXT(ctx, fractional_log_band)]() {
+          ctlbind(ctls, "peak_scale [px]: ", CTL_CONTEXT(ctx, peak_scale), "Characteristic spatial period/scale in pixels where response peaks");
+          ctlbind(ctls, "order: ", CTL_CONTEXT(ctx, order), "Filter order alpha (> 0, 1.0 = standard LoG)");
+          ctlbind(ctls, "gain: ", CTL_CONTEXT(ctx, gain), "");
         });
 
     ctlbind_expandable_group(ctls, "Exponential options",
@@ -141,6 +149,7 @@ bool c_fft_filter_routine::serialize(c_config_setting settings, bool save)
     if ( auto group = SERIALIZE_GROUP(settings, save, "EnabedFilters")) {
       SERIALIZE_OPTION(group, save, *this, enable_gaussian);
       SERIALIZE_OPTION(group, save, *this, enable_generalized_gaussian);
+      SERIALIZE_OPTION(group, save, *this, enable_fractional_log_band);
       SERIALIZE_OPTION(group, save, *this, enable_exponential);
       SERIALIZE_OPTION(group, save, *this, enable_laplacian);
       SERIALIZE_OPTION(group, save, *this, enable_moffat);
@@ -163,6 +172,12 @@ bool c_fft_filter_routine::serialize(c_config_setting settings, bool save)
       SERIALIZE_OPTION(group, save, generalized_gaussian, gamma);
       SERIALIZE_OPTION(group, save, generalized_gaussian, gain);
       SERIALIZE_OPTION(group, save, generalized_gaussian, inverse);
+    }
+
+    if ( auto group = SERIALIZE_GROUP(settings, save, "FractionalLoGBandFilter")) {
+      SERIALIZE_OPTION(group, save, fractional_log_band, peak_scale);
+      SERIALIZE_OPTION(group, save, fractional_log_band, order);
+      SERIALIZE_OPTION(group, save, fractional_log_band, gain);
     }
 
     if ( auto group = SERIALIZE_GROUP(settings, save, "ExponentialFilter")) {
@@ -257,13 +272,16 @@ bool c_fft_filter_routine::process(cv::InputOutputArray image, cv::InputOutputAr
       fftGenerateGaussianFilter(F, fftSize, gaussian.sigma, gaussian.gain, false);
       updateFilter(_FILTER, F);
     }
-
     if ( enable_generalized_gaussian ) {
       fftGenerateGeneralizedGaussianFilter(F, fftSize, generalized_gaussian.fwhm,
           generalized_gaussian.gamma, generalized_gaussian.gain, generalized_gaussian.inverse, false);
       updateFilter(_FILTER, F);
     }
-
+    if ( enable_fractional_log_band ) {
+      fftGenerateFractionalLoGBandFilter(F, fftSize, fractional_log_band.peak_scale,
+          fractional_log_band.order, fractional_log_band.gain, false);
+      updateFilter(_FILTER, F);
+    }
     if ( enable_exponential ) {
       fftGenerateExponentialFilter(F, fftSize, exponential.lambda, exponential.gain, false);
       updateFilter(_FILTER, F);

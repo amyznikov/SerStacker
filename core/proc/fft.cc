@@ -1527,13 +1527,6 @@ bool fftGenerateGeneralizedGaussianFilter(cv::OutputArray dst, const cv::Size & 
   dst.create(fftSize, CV_32FC1);
   cv::Mat1f FILTER = dst.getMatRef();
 
-  if ( fwhm <= 0.0 ) {
-    fwhm = 1.0;
-  }
-  if ( gamma <= 0.1 ) {
-    gamma = 0.1;
-  }
-
   const int w = fftSize.width;
   const int h = fftSize.height;
   const int cx = w / 2;
@@ -1591,6 +1584,81 @@ bool fftGenerateGeneralizedGaussianFilter(cv::OutputArray dst, const cv::Size & 
   return true;
 }
 
+
+
+/**
+ * Space Isotropic Fractional Laplacian-of-Gaussian (Gamma-spectrum) Band-Pass Filter:
+ * H(w) = (w^2 / w0^2)^alpha * exp(alpha * (1 - w^2 / w0^2)), where w0 = 2*PI / peak_scale.
+ *
+ * @param dst         Output 2D single-channel matrix (CV_32FC1).
+ * @param fftSize     FFT matrix size.
+ * @param peak_scale  Characteristic spatial period/scale in pixels where response peaks (H = gain).
+ * @param order       Filter order alpha (> 0). Controls bandwidth and low-frequency roll-off (~ w^(2*alpha)).
+ *                    alpha = 1.0 corresponds to standard Laplacian of Gaussian (LoG).
+ * @param gain        Peak gain at peak_scale.
+ * @param centerDC    If true, DC is at (w/2, h/2); otherwise at (0, 0).
+ */
+bool fftGenerateFractionalLoGBandFilter(cv::OutputArray dst, const cv::Size & fftSize,
+    double peak_scale, double order, double gain, bool centerDC)
+{
+  if ( dst.fixedType() && dst.type() != CV_32FC1 ) {
+    CF_ERROR("Bad output fixed type %d. Must be CV_32FC1", dst.type());
+    return false;
+  }
+
+  if ( dst.fixedSize() && dst.size() != fftSize ) {
+    CF_ERROR("Bad output fixed size %dx%d. Must be fftSize=%dx%d", dst.cols(), dst.rows(),
+        fftSize.width, fftSize.height);
+    return false;
+  }
+
+  if ( peak_scale <= 0.0 ) {
+    peak_scale = 1.0;
+  }
+  if ( order <= 0.0 ) {
+    order = 1.0;
+  }
+
+  dst.create(fftSize, CV_32FC1);
+  cv::Mat1f FILTER = dst.getMatRef();
+
+  const int w = fftSize.width;
+  const int h = fftSize.height;
+  const int cx = w / 2;
+  const int cy = h / 2;
+
+  // Peak angular frequency w0 = 2*PI / peak_scale
+  // Normalize frequencies directly by w0: dx = (fx - cx) * (2*PI / (w * w0)) = (fx - cx) * (peak_scale / w)
+  const double sx = peak_scale / w;
+  const double sy = peak_scale / h;
+  const double alpha = order;
+  const float fgain = float(gain);
+
+  parallel_for(0, h, [=, &FILTER](const auto & range) {
+    for ( int y = rbegin(range); y < rend(range); ++y ) {
+      float * __restrict dstp = FILTER[y];
+      const int fy = centerDC ? y : (y < cy ? y + cy : y - cy);
+      const double dy = (fy - cy) * sy;
+      const double dy2 = dy * dy;
+
+      for ( int x = 0; x < w; ++x ) {
+        const int fx = centerDC ? x : (x < cx ? x + cx : x - cx);
+        const double dx = (fx - cx) * sx;
+        const double u = dx * dx + dy2; // u = (w / w0)^2
+
+        if ( u > 0.0 ) {
+          const double H = std::exp(alpha * (std::log(u) + 1.0 - u));
+          dstp[x] = fgain * float(H);
+        }
+        else {
+          dstp[x] = 0.0f;
+        }
+      }
+    }
+  });
+
+  return true;
+}
 
 // Space Isotropic Moffat parameterized by FWHM
 // alpha = fwhm / (2.0 * sqrt(pow(2.0, 1.0 / beta) - 1.0))
@@ -1831,7 +1899,6 @@ bool fftGenerateButterworthFilter(cv::OutputArray dst, const cv::Size & fftSize,
 
   return true;
 }
-
 
 /**
  * Space Isotropic Butterworth Band-Pass / Band-Reject Filter.
@@ -4233,7 +4300,7 @@ double fftCrossSpectrumWeightedCmplx(
  * @param[out] _autoCrossSpectrum Output filtered autocorrelation spectrum matrix of type CV_32FC1
  *                                in CCS format.
  *
- * @return double The squared total integrated bandpass energy of the filtered spectrum,
+ * @return double The total integrated bandpass energy of the filtered spectrum,
  */
 double fftAutoCrossSpectrumWeightedCCS(cv::InputArray _ccsSpectrum, const cv::Mat1f & filter,
     cv::OutputArray _autoCrossSpectrum)
@@ -4381,8 +4448,7 @@ double fftAutoCrossSpectrumWeightedCCS(cv::InputArray _ccsSpectrum, const cv::Ma
             std::memory_order_relaxed));
   });
 
-  const double E = total_energy.load();
-  return E * E;
+  return total_energy.load();
 }
 
 /**

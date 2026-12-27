@@ -20,10 +20,6 @@
 #include <opencv2/opencv.hpp>
 #include <core/proc/run-loop.h>
 #include <core/debug.h>
-#include <limits>
-#include <cmath>
-#include <algorithm>
-#include <vector>
 
 template<class _Tp>
 class c_levmar_solver
@@ -38,16 +34,13 @@ public:
 
     virtual bool allow_parallel() const
     {
-      return allow_tbb();
-    }
-
-    virtual bool allow_tbb() const
-    {
       return false;
     }
+
   };
 
-  enum STOP_REASON {
+  enum STOP_REASON
+  {
     STOP_REASON_UNKNOW = 0,
     STOP_REASON_CONVERGED_RHS,
     STOP_REASON_CONVERGED_GTOL,
@@ -63,7 +56,7 @@ public:
 
   c_levmar_solver() = default;
 
-  c_levmar_solver(int max_iterations, _Tp eps = (_Tp)(1e-6)) :
+  c_levmar_solver(int max_iterations, _Tp eps = (_Tp) (1e-6)) :
       _max_iterations(max_iterations),
       _epsfn(eps),
       _epsx(eps),
@@ -73,41 +66,116 @@ public:
 
   virtual ~c_levmar_solver() = default;
 
-  void set_max_iterations(int v) { _max_iterations = v; }
-  int max_iterations() const { return _max_iterations; }
+  void set_max_iterations(int v)
+  {
+    _max_iterations = v;
+  }
 
-  void set_epsx(_Tp v) { _epsx = v; }
-  _Tp epsx() const { return _epsx; }
+  int max_iterations() const
+  {
+    return _max_iterations;
+  }
 
-  void set_epsfn(_Tp v) { _epsfn = v; }
-  _Tp epsfn() const { return _epsfn; }
+  void set_epsx(_Tp v)
+  {
+    _epsx = v;
+  }
 
-  void set_gtol(_Tp v) { _gtol = v; }
-  _Tp gtol() const { return _gtol; }
+  _Tp epsx() const
+  {
+    return _epsx;
+  }
 
-  void set_update_step_scale(_Tp v) { _update_step_scale = v; }
-  _Tp update_step_scale() const { return _update_step_scale; }
+  void set_epsfn(_Tp v)
+  {
+    _epsfn = v;
+  }
 
-  void set_initial_lambda(_Tp v) { _initial_lambda = v; }
-  _Tp initial_lambda() const { return _initial_lambda; }
+  _Tp epsfn() const
+  {
+    return _epsfn;
+  }
 
-  void set_max_lambda(_Tp v) { _max_lambda = v; }
-  _Tp max_lambda() const { return _max_lambda; }
+  void set_gtol(_Tp v)
+  {
+    _gtol = v;
+  }
 
-  void set_decomp_type(cv::DecompTypes v) { _decomp_type = v; }
-  cv::DecompTypes decomp_type() const { return _decomp_type; }
+  _Tp gtol() const
+  {
+    return _gtol;
+  }
 
-  bool converged() const { return _converged; }
-  STOP_REASON stop_reason() const { return _stop_reason; }
-  int iterations() const { return _iteration; }
-  _Tp rmse() const { return _rmse; }
-  const std::vector<_Tp> & rhs() const { return _rhs; }
+  void set_update_step_scale(_Tp v)
+  {
+    _update_step_scale = v;
+  }
+
+  _Tp update_step_scale() const
+  {
+    return _update_step_scale;
+  }
+
+  void set_initial_lambda(_Tp v)
+  {
+    _initial_lambda = v;
+  }
+
+  _Tp initial_lambda() const
+  {
+    return _initial_lambda;
+  }
+
+  void set_max_lambda(_Tp v)
+  {
+    _max_lambda = v;
+  }
+
+  _Tp max_lambda() const
+  {
+    return _max_lambda;
+  }
+
+  void set_decomp_type(cv::DecompTypes v)
+  {
+    _decomp_type = v;
+  }
+
+  cv::DecompTypes decomp_type() const
+  {
+    return _decomp_type;
+  }
+
+  bool converged() const
+  {
+    return _converged;
+  }
+
+  STOP_REASON stop_reason() const
+  {
+    return _stop_reason;
+  }
+
+  int iterations() const
+  {
+    return _iteration;
+  }
+
+  _Tp rmse() const
+  {
+    return _rmse;
+  }
+
+  const std::vector<_Tp>& rhs() const
+  {
+    return _rhs;
+  }
 
   virtual int run(callback & cb, std::vector<_Tp> & params)
   {
     INSTRUMENT_REGION("");
 
-    const int M = (int)params.size();
+    const int M = (int) params.size();
     constexpr double machine_eps = std::numeric_limits<_Tp>::epsilon();
     constexpr double safe_min = std::numeric_limits<_Tp>::min();
 
@@ -128,15 +196,15 @@ public:
     _converged = false;
     _stop_reason = STOP_REASON_UNKNOW;
 
-    while ( iteration < max_iterations ) {
+    while (iteration < max_iterations) {
 
-      if ( (err = compute_hessian(cb, params, H, v)) < 0.0 || !std::isfinite(err) ) {
+      if( (err = compute_hessian(cb, params, H, v)) < 0.0 || !std::isfinite(err) ) {
         _stop_reason = STOP_REASON_BAD_HESSIAN;
         CF_ERROR("compute_hessian() fails: err=%g at iteration %d", err, iteration);
         break;
       }
 
-      if ( err <= safe_min ) {
+      if( err <= safe_min ) {
         _converged = true;
         _stop_reason = STOP_REASON_CONVERGED_RHS;
         break;
@@ -144,17 +212,17 @@ public:
 
       H.copyTo(Hp);
 
-      if ( gtol > safe_min ) {
+      if( gtol > safe_min ) {
         double g_max_rel = 0.0;
         const double norm_e = std::sqrt(err);
-        for ( int i = 0; i < M; ++i ) {
+        for( int i = 0; i < M; ++i ) {
           const double diag_H = Hp(i, i);
-          if ( diag_H > safe_min ) {
+          if( diag_H > safe_min ) {
             const double rel_g = std::abs(v(i, 0)) / (norm_e * std::sqrt(diag_H));
             g_max_rel = std::max(g_max_rel, rel_g);
           }
         }
-        if ( g_max_rel <= gtol ) {
+        if( g_max_rel <= gtol ) {
           _converged = true;
           _stop_reason = STOP_REASON_CONVERGED_GTOL;
           break;
@@ -163,14 +231,14 @@ public:
 
       bool step_accepted = false;
 
-      while ( iteration++ < max_iterations ) {
+      while (iteration++ < max_iterations) {
 
-        for ( int i = 0; i < M; ++i ) {
-          H(i, i) = (_Tp)((1.0 + lambda) * Hp(i, i));
+        for( int i = 0; i < M; ++i ) {
+          H(i, i) = (_Tp) ((1.0 + lambda) * Hp(i, i));
         }
 
-        if ( !solve_linear_system(H, v, deltap) || deltap.rows != M ) {
-          if ( (lambda *= 10.0) > _max_lambda ) {
+        if( !solve_linear_system(H, v, deltap) || deltap.rows != M ) {
+          if( (lambda *= 10.0) > _max_lambda ) {
             _stop_reason = STOP_REASON_BAD_LAMBDA;
             break;
           }
@@ -178,7 +246,7 @@ public:
         }
 
         dp = cv::norm(deltap, cv::NORM_INF);
-        if ( !std::isfinite(dp) ) {
+        if( !std::isfinite(dp) ) {
           _converged = false;
           _stop_reason = STOP_REASON_BAD_DP;
           CF_ERROR("BAD dp=%g at iteration %d", dp, iteration);
@@ -186,13 +254,13 @@ public:
         }
 
         const _Tp * dp_ptr = deltap.template ptr<_Tp>();
-        for ( int i = 0; i < M; ++i ) {
-          newparams[i] = (_Tp)(params[i] - _update_step_scale * dp_ptr[i]);
+        for( int i = 0; i < M; ++i ) {
+          newparams[i] = (_Tp) (params[i] - _update_step_scale * dp_ptr[i]);
         }
 
-        if ( dp <= epsx ) {
+        if( dp <= epsx ) {
           const double test_err = compute_rhs(cb, newparams);
-          if ( test_err >= 0.0 && std::isfinite(test_err) && test_err <= err ) {
+          if( test_err >= 0.0 && std::isfinite(test_err) && test_err <= err ) {
             std::swap(params, newparams);
             err = test_err;
           }
@@ -203,8 +271,8 @@ public:
         }
 
         const double newerr = compute_rhs(cb, newparams);
-        if ( newerr < 0.0 || !std::isfinite(newerr) ) {
-          if ( (lambda *= 10.0) > _max_lambda ) {
+        if( newerr < 0.0 || !std::isfinite(newerr) ) {
+          if( (lambda *= 10.0) > _max_lambda ) {
             CF_ERROR("compute_rhs() fails: err=%g at iteration %d", newerr, iteration);
             _stop_reason = STOP_REASON_BAD_RHS;
             break;
@@ -213,8 +281,8 @@ public:
         }
 
         const double diff = err - newerr;
-        if ( diff < 0.0 ) {
-          if ( (lambda *= 10.0) > _max_lambda ) {
+        if( diff < 0.0 ) {
+          if( (lambda *= 10.0) > _max_lambda ) {
             _stop_reason = STOP_REASON_BAD_LAMBDA;
             break;
           }
@@ -225,7 +293,7 @@ public:
         std::swap(params, newparams);
         err = newerr;
 
-        if ( diff <= err * epsfn ) {
+        if( diff <= err * epsfn ) {
           _converged = true;
           _stop_reason = STOP_REASON_CONVERGED_ERR;
           break;
@@ -235,34 +303,34 @@ public:
         const double dS = deltap.dot(temp_d);
         const double rho = (std::abs(dS) > machine_eps) ? (diff / dS) : diff;
 
-        if ( rho > 0.25 && lambda > 1e-7 ) {
+        if( rho > 0.25 && lambda > 1e-7 ) {
           lambda = std::max(1e-7, lambda * 0.2);
         }
-        else if ( rho < 0.01 ) {
+        else if( rho < 0.01 ) {
           lambda *= 10.0;
         }
 
         break;
       }
 
-      if ( _converged || _stop_reason != STOP_REASON_UNKNOW ) {
+      if( _converged || _stop_reason != STOP_REASON_UNKNOW ) {
         break;
       }
 
-      if ( !step_accepted ) {
+      if( !step_accepted ) {
         _stop_reason = STOP_REASON_NO_IMPROVEMENT;
         break;
       }
     }
 
-    if ( _stop_reason == STOP_REASON_UNKNOW && iteration >= max_iterations ) {
+    if( _stop_reason == STOP_REASON_UNKNOW && iteration >= max_iterations ) {
       _stop_reason = STOP_REASON_MAX_ITERATIONS;
     }
 
-    _errx = (_Tp)dp;
-    _errfn = (_Tp)err;
-    const int dof = std::max(1, (int)_rhs.size() - M);
-    _rmse = (err >= 0.0) ? (_Tp)std::sqrt(err / dof) : (_Tp)(-1);
+    _errx = (_Tp) dp;
+    _errfn = (_Tp) err;
+    const int dof = std::max(1, (int) _rhs.size() - M);
+    _rmse = (err >= 0.0) ? (_Tp) std::sqrt(err / dof) : (_Tp) (-1);
 
     return (_iteration = iteration);
   }
@@ -271,13 +339,13 @@ protected:
   {
     bool ok = false;
     try {
-      if ( !(ok = cv::solve(H, v, deltap, _decomp_type)) ) {
-        if ( _decomp_type != cv::DECOMP_SVD ) {
+      if( !(ok = cv::solve(H, v, deltap, _decomp_type)) ) {
+        if( _decomp_type != cv::DECOMP_SVD ) {
           ok = cv::solve(H, v, deltap, cv::DECOMP_SVD);
         }
       }
     }
-    catch ( ... ) {
+    catch( ... ) {
       ok = false;
     }
     return ok;
@@ -287,21 +355,21 @@ protected:
   {
     bool have_jac = false;
 
-    if ( !cb.compute(params, rhs, J, &have_jac) ) {
+    if( !cb.compute(params, rhs, J, &have_jac) ) {
       CF_ERROR("cb.compute() fails");
       return false;
     }
 
-    if ( rhs.size() < params.size() ) {
+    if( rhs.size() < params.size() ) {
       CF_ERROR("c_levmar_solver: cb.compute() returns invalid rhs.size=%zu < params.size=%zu",
           rhs.size(), params.size());
       return false;
     }
 
-    if ( J ) {
+    if( J ) {
 
-      if ( have_jac ) {
-        if ( J->cols != (int)rhs.size() || J->rows != (int)params.size() ) {
+      if( have_jac ) {
+        if( J->cols != (int) rhs.size() || J->rows != (int) params.size() ) {
           CF_ERROR("c_levmar_solver: Invalid Jac size %dx%d. Expected size is %zu cols x %zu rows",
               J->cols, J->rows, rhs.size(), params.size());
           return false;
@@ -309,11 +377,11 @@ protected:
         return true;
       }
 
-      const int M = (int)params.size();
+      const int M = (int) params.size();
       const size_t rhs_size = rhs.size();
       const bool use_parallel = cb.allow_parallel() && (M > 1);
 
-      J->create(M, (int)rhs_size);
+      J->create(M, (int) rhs_size);
 
       auto eval_jac_range = [&](int j_begin, int j_end) -> bool {
         std::vector<_Tp> P = params;
@@ -356,8 +424,8 @@ protected:
         return true;
       };
 
-      if ( !use_parallel ) {
-        if ( !eval_jac_range(0, M) ) {
+      if( !use_parallel ) {
+        if( !eval_jac_range(0, M) ) {
           return false;
         }
       }
@@ -370,7 +438,7 @@ protected:
             }
           }
         });
-        if ( failed.load(std::memory_order_acquire) ) {
+        if( failed.load(std::memory_order_acquire) ) {
           CF_ERROR("Compute Jac fails");
           return false;
         }
@@ -382,28 +450,28 @@ protected:
 
   _Tp compute_rhs(callback & cb, std::vector<_Tp> & params)
   {
-    if ( !compute(cb, params, _rhs, nullptr) ) {
-      return (_Tp)(-1);
+    if( !compute(cb, params, _rhs, nullptr) ) {
+      return (_Tp) (-1);
     }
-    return (_Tp)cv::norm(_rhs, cv::NORM_L2SQR);
+    return (_Tp) cv::norm(_rhs, cv::NORM_L2SQR);
   }
 
   double compute_hessian(callback & cb, const std::vector<_Tp> & params, cv::Mat_<_Tp> & H, cv::Mat_<_Tp> & v)
   {
-    if ( !compute(cb, params, _rhs, &_J) ) {
+    if( !compute(cb, params, _rhs, &_J) ) {
       CF_ERROR("compute() fails");
       return -1.0;
     }
 
-    const int M = (int)params.size();
+    const int M = (int) params.size();
     const bool use_parallel = cb.allow_parallel() && (M > 1);
 
     v.create(M, 1);
     const cv::Mat mrhs = cv::Mat(_rhs).reshape(1, 1);
 
-    if ( !use_parallel ) {
-      for ( int i = 0; i < M; ++i ) {
-        v(i, 0) = (_Tp)_J.row(i).dot(mrhs);
+    if( !use_parallel ) {
+      for( int i = 0; i < M; ++i ) {
+        v(i, 0) = (_Tp) _J.row(i).dot(mrhs);
       }
     }
     else {
@@ -416,33 +484,36 @@ protected:
 
     H.create(M, M);
 
-    if ( !use_parallel ) {
-      for ( int i = 0; i < M; ++i ) {
-        for ( int j = 0; j <= i; ++j ) {
-          H(i, j) = (_Tp)_J.row(i).dot(_J.row(j));
+    if( !use_parallel ) {
+      for( int i = 0; i < M; ++i ) {
+        for( int j = 0; j <= i; ++j ) {
+          H(i, j) = (_Tp) _J.row(i).dot(_J.row(j));
         }
       }
     }
     else {
-      struct index_t { int i, j; };
+      struct index_t
+      {
+        int i, j;
+      };
       std::vector<index_t> index;
       index.reserve((M * (M + 1)) / 2);
 
-      for ( int i = 0; i < M; ++i ) {
-        for ( int j = 0; j <= i; ++j ) {
-          index.push_back(index_t{i, j});
+      for( int i = 0; i < M; ++i ) {
+        for( int j = 0; j <= i; ++j ) {
+          index.push_back(index_t { i, j });
         }
       }
 
-      parallel_loop(0, (int)index.size(), [&](int p) {
+      parallel_loop(0, (int) index.size(), [&](int p) {
         const int i = index[p].i;
         const int j = index[p].j;
         H(i, j) = (_Tp)_J.row(i).dot(_J.row(j));
       });
     }
 
-    for ( int i = 0; i < M; ++i ) {
-      for ( int j = i + 1; j < M; ++j ) {
+    for( int i = 0; i < M; ++i ) {
+      for( int j = i + 1; j < M; ++j ) {
         H(i, j) = H(j, i);
       }
     }
@@ -453,12 +524,12 @@ protected:
 protected:
   std::vector<_Tp> _rhs;
   cv::Mat_<_Tp> _J;
-  _Tp _epsfn = (_Tp)(1e-6);
-  _Tp _epsx = (_Tp)(1e-6);
-  _Tp _gtol = (_Tp)(1e-6);
-  _Tp _update_step_scale = (_Tp)(1);
-  _Tp _initial_lambda = (_Tp)(1e-1);
-  _Tp _max_lambda = (_Tp)(1e8);
+  _Tp _epsfn = (_Tp) (1e-6);
+  _Tp _epsx = (_Tp) (1e-6);
+  _Tp _gtol = (_Tp) (1e-6);
+  _Tp _update_step_scale = (_Tp) (1);
+  _Tp _initial_lambda = (_Tp) (1e-1);
+  _Tp _max_lambda = (_Tp) (1e8);
 
   _Tp _errx = -1;
   _Tp _errfn = -1;

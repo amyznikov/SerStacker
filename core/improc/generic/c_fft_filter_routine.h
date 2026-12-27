@@ -50,6 +50,7 @@ protected:
 
   bool enable_gaussian = false;
   bool enable_generalized_gaussian = false;
+  bool enable_fractional_log_band = false;
   bool enable_exponential = false;
   bool enable_laplacian = false;
   bool enable_moffat = false;
@@ -72,6 +73,12 @@ protected:
     double gain = 1;
     bool inverse = false;
   } generalized_gaussian;
+
+  struct c_fractional_log_band_filter_opts {
+    double peak_scale = 2.0;
+    double order = 1.0;
+    double gain = 1.0;
+  } fractional_log_band;
 
   struct c_exponential_filter_opts {
     double lambda = 1;

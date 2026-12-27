@@ -41,18 +41,14 @@ public:
 
 void c_fit_generalized_gaussian_routine::getcontrols(c_control_list & ctls, const ctlbind_context & ctx)
 {
-  ctlbind(ctls, "display_mode", ctx(&this_class::_display_mode),
-      "Output mode: SOURCE or FILTERED (preview deconvolution inside ROI)");
-  ctlbind(ctls, "filter_gain", ctx(&this_class::_filter_gain),
-      "Target inverse filter gain (> 1) used for preview");
-  ctlbind(ctls, "target_fwhm", ctx(&this_class::_opts)(&c_ifft_filter_optimizer_options::target_fwhm),
-      "Target star core FWHM in pixels after deconvolution (typical: 1.5 .. 3.0)");
+  ctlbind(ctls, "display_mode", ctx(&this_class::_display_mode), "Output mode: SOURCE or FILTERED (preview deconvolution inside ROI)");
+  ctlbind(ctls, "filter_gain", ctx(&this_class::_filter_gain), "Target inverse filter gain (> 1) used for preview");
+  //ctlbind(ctls, "neg_penalty_weight", ctx(&this_class::_opts)(&c_ifft_filter_optimizer_options::neg_penalty_weight), "");
+
   ctlbind(ctls, "init_fwhm", ctx(&this_class::_init_fwhm), "Initial FWHM (pixels, > 0)");
-  ctlbind(ctls, "init_gamma", ctx(&this_class::_init_gamma),
-      "Initial shape exponent gamma (2.0 = Gaussian, 1.67 = Kolmogorov, 1.0 = Cauchy)");
+  ctlbind(ctls, "init_gamma", ctx(&this_class::_init_gamma), "Initial shape exponent gamma (2.0 = Gaussian, 1.67 = Kolmogorov, 1.0 = Cauchy)");
   ctlbind(ctls, "channel", ctx(&this_class::_channel), "Channel index to fit (-1 = mean across channels)");
-  ctlbind(ctls, "draw_overlay", ctx(&this_class::_draw_overlay),
-      "Draw fitted overlay on output image");
+  ctlbind(ctls, "draw_overlay", ctx(&this_class::_draw_overlay), "Draw fitted overlay on output image");
 
   ctlbind_expandable_group(ctls, "LevMar parameters", [&, ctx = CTL_CONTEXT(ctx, _opts)]() {
     ctlbind(ctls, "max_iterations", CTL_CONTEXT(ctx, max_iterations), "Maximum Levenberg-Marquardt iterations");
@@ -76,7 +72,7 @@ bool c_fit_generalized_gaussian_routine::serialize(c_config_setting settings, bo
   SERIALIZE_OPTION(settings, save, *this, _channel);
   SERIALIZE_OPTION(settings, save, *this, _draw_overlay);
 
-  SERIALIZE_OPTION(settings, save, _opts, target_fwhm);
+  //SERIALIZE_OPTION(settings, save, _opts, neg_penalty_weight);
   SERIALIZE_OPTION(settings, save, _opts, max_iterations);
   SERIALIZE_OPTION(settings, save, _opts, epsx);
   SERIALIZE_OPTION(settings, save, _opts, epsfn);
@@ -150,8 +146,8 @@ bool c_fit_generalized_gaussian_routine::process(cv::InputOutputArray image, cv:
     return false;
   }
 
-  CF_DEBUG("OPTIMIZED PARAMS (iters=%d, rmse=%g): gain=%g fwhm=%g gamma=%g",
-      _optimizer.iterations(), _optimizer.rmse(), _filter_gain, params[0], params[1]);
+  CF_DEBUG("OPTIMIZED PARAMS (iters=%d): gain=%g fwhm=%g gamma=%g",
+      _optimizer.iterations(), _filter_gain, params[0], params[1]);
 
   if ( _display_mode == DISPLAY_FILTERED ) {
     const int pad = std::max(8, cvCeil(2.0 * params[0]));

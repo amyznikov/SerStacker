@@ -113,7 +113,7 @@ public:
     return _erfactor;
   }
 
-  bool allow_tbb() const final
+  bool allow_parallel() const final
   {
     return true;
   }

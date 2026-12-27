@@ -10,7 +10,7 @@
 #define __c_ifft_filter_optimizer_h__
 
 #include <opencv2/opencv.hpp>
-#include "levmar.h"
+#include "damped_newton.h"
 
 /* interface */
 struct c_ifft_filter_generator
@@ -22,20 +22,17 @@ struct c_ifft_filter_generator
 
 struct c_ifft_filter_optimizer_options
 {
-  // Single user control: target star core FWHM (in pixels) after deconvolution.
-  // Typical range: 1.5 .. 3.0 px (smaller = sharper deconvolution, larger = gentler).
-  double target_fwhm = 2.0;
-
   // Optional soft parameter bounds set by caller routine (empty = disabled)
   std::vector<double> min_params;
   std::vector<double> max_params;
 
-  // Levenberg-Marquardt solver settings
+  // Damped Newton solver settings
   int max_iterations = 50;
   double epsx = 1e-4;
   double epsfn = 1e-6;
   double gtol = 1e-6;
   double initial_lambda = 1e-2;
+  double fd_step = 1e-3;
 };
 
 class c_ifft_filter_optimizer
@@ -49,12 +46,12 @@ public:
       double gain,
       const c_ifft_filter_optimizer_options & opts = {});
 
-  int iterations() const { return _lm.iterations(); }
-  double rmse() const { return _lm.rmse(); }
-  c_levmard_solver::STOP_REASON stop_reason() const { return _lm.stop_reason(); }
+  int iterations() const { return _solver.iterations(); }
+  double fval() const { return _solver.fval(); }
+  c_damped_newtond_solver::STOP_REASON stop_reason() const { return _solver.stop_reason(); }
 
 protected:
-  c_levmard_solver _lm;
+  c_damped_newtond_solver _solver;
   cv::Mat1f _vlap;
 };
 

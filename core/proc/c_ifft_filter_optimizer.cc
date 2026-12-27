@@ -8,64 +8,55 @@
 #include "c_ifft_filter_optimizer.h"
 #include "fft.h"
 #include <core/debug.h>
+#include <cmath>
+#include <vector>
+#include <algorithm>
 
 namespace {
 
-// Build fixed bandpass mask M_band(rho0) = rho0^2 * exp(-rho0^2) (suppresses DC/nebula and Nyquist noise)
-// and target Gaussian power spectrum G_target^2(rho_t) = exp(-2 * rho_t^2) in unshifted layout (DC at 0,0)
-static void build_target_spectra_ccs(cv::Mat1f & band_mask, cv::Mat1f & target_power,
-    const cv::Size & fftSize, double target_fwhm)
+inline double smooth_pos(double x, double eps = 1e-6)
 {
-  band_mask.create(fftSize);
-  target_power.create(fftSize);
+  return 0.5 * (x + std::sqrt(x * x + eps * eps));
+}
 
-  constexpr double kFwhmToSigma = 1.0 / 2.3548200450309493;
-  // Fixed analysis band centered around ~1.0 px spatial scale (isolates star cores from nebula & Nyquist noise)
-  constexpr double kBandSigma = 1.0;
-  const double target_sigma = std::max(0.1, target_fwhm) * kFwhmToSigma;
+// Bandpass filter F(u,v) = rho^4 * exp(-rho^2) with embedded (-1)^(x+y) sign alternation
+// (targets ~1 px structures and centers DC in idft without fftSwapQuadrants)
+static void generateAcfBandpassFilter(cv::Mat1f & dst, const cv::Size & fftSize, double gsigma = 1.0)
+{
+  dst.create(fftSize);
+  const int cols = fftSize.width;
+  const int rows = fftSize.height;
 
-  const int w = fftSize.width;
-  const int h = fftSize.height;
-  const int cx = w / 2;
-  const int cy = h / 2;
+  const double ilambda_x = (2.0 * M_PI * gsigma) / cols;
+  const double ilambda_y = (2.0 * M_PI * gsigma) / rows;
+  const float ilambda_x2 = float(ilambda_x * ilambda_x);
+  const float ilambda_y2 = float(ilambda_y * ilambda_y);
 
-  const double sx0 = (2.0 * CV_PI * kBandSigma) / w;
-  const double sy0 = (2.0 * CV_PI * kBandSigma) / h;
+  for ( int y = 0; y < rows; ++y ) {
+    float * fltp = dst[y];
+    const int fy = (y > rows / 2) ? (rows - y) : y;
+    const float v2 = float(fy * fy) * ilambda_y2;
 
-  // For spatial Gaussian exp(-r^2 / (2 * sigma^2)), FT magnitude is exp(-0.5 * (sigma * w)^2),
-  // so power |G(w)|^2 = exp(-(sigma * w)^2)
-  const double sxt = (2.0 * CV_PI * target_sigma) / w;
-  const double syt = (2.0 * CV_PI * target_sigma) / h;
-
-  for ( int y = 0; y < h; ++y ) {
-    float * brow = band_mask[y];
-    float * trow = target_power[y];
-
-    const int fy = (y <= cy) ? y : (h - y);
-    const double vy0 = fy * sy0;
-    const double vyt = fy * syt;
-    const double vy0_2 = vy0 * vy0;
-    const double vyt_2 = vyt * vyt;
-
-    for ( int x = 0; x < w; ++x ) {
-      const int fx = (x <= cx) ? x : (w - x);
-      const double ux0 = fx * sx0;
-      const double uxt = fx * sxt;
-
-      const double rho0_2 = ux0 * ux0 + vy0_2;
-      const double rhot_2 = uxt * uxt + vyt_2;
-
-      brow[x] = float(rho0_2 * std::exp(-rho0_2));
-      trow[x] = float(std::exp(-rhot_2));
+    for ( int x = 0; x < cols; ++x ) {
+      const int fx = (x > cols / 2) ? (cols - x) : x;
+      const int sign = ((x + y) & 1) ? -1 : 1;
+      const float u2 = float(fx * fx) * ilambda_x2;
+      const float rho2 = u2 + v2;
+      fltp[x] = sign * rho2 * rho2 * std::exp(-rho2);
     }
+  }
+
+  const double l1 = cv::norm(dst, cv::NORM_L1);
+  if ( l1 > 0.0 ) {
+    cv::multiply(dst, 1.0 / l1, dst);
   }
 }
 
-class c_fft_filter_lm_callback :
-    public c_levmard_solver::callback
+class c_fft_filter_dn_callback :
+    public c_damped_newtond_solver::callback
 {
 public:
-  c_fft_filter_lm_callback() = default;
+  c_fft_filter_dn_callback() = default;
 
   bool setup(const cv::Mat1f & patch, c_ifft_filter_generator * gen, double gain,
       const c_ifft_filter_optimizer_options & opts, cv::Mat1f & vlap)
@@ -77,134 +68,154 @@ public:
     _gen = gen;
     _opts = opts;
     _gain = gain;
-    _roi_size = patch.size();
-    _fft_size = fftGetOptimalSize(_roi_size);
 
-    cv::Mat1f padded;
-    if ( !fftCopyMakeBorder(patch, padded, _fft_size, nullptr, cv::BORDER_REFLECT101) ) {
+    _fft_size = fftGetOptimalSize(patch.size(), cv::Size(0, 0), &_roi, true);
+    if ( _fft_size.width < 16 || _fft_size.height < 16 ) {
+      CF_ERROR("c_fft_filter_dn_callback::setup(): patch too small (%dx%d)", _fft_size.width, _fft_size.height);
       return false;
     }
 
-    if ( vlap.size() != _fft_size ) {
-      if ( !fftGenerateDiscreteLaplacianFilter(vlap, _fft_size, false) ) {
-        return false;
-      }
-    }
-
-    cv::Mat1f src_spec;
-    if ( !fftPPSDecompositionCCS(padded, vlap, src_spec, cv::noArray()) ) {
+    if ( !fftCopyMakeBorder(patch, _padded, _fft_size, &_roi, cv::BORDER_REFLECT101) ) {
+      CF_ERROR("fftCopyMakeBorder() fails");
       return false;
     }
 
-    // Compute source power spectrum |Y(u,v)|^2 in unpacked layout with DC at (0,0)
-    if ( !fftSpectrumPowerCCS(src_spec, _src_power, false) ) {
+    if ( vlap.size() != _fft_size && !fftGenerateDiscreteLaplacianFilter(vlap, _fft_size, false) ) {
+      CF_ERROR("fftGenerateDiscreteLaplacianFilter() fails");
       return false;
     }
 
-    build_target_spectra_ccs(_band_mask, _target_power, _fft_size, opts.target_fwhm);
-
-    // Precompute L2 norm of weighted target spectrum: sqrt(sum((M_band * G_target^2)^2))
-    double sum_t2 = 0.0;
-    for ( int y = 0; y < _fft_size.height; ++y ) {
-      const float * b = _band_mask[y];
-      const float * t = _target_power[y];
-      for ( int x = 0; x < _fft_size.width; ++x ) {
-        const double bt = double(b[x]) * double(t[x]);
-        sum_t2 += bt * bt;
-      }
+    // Periodic + Smooth decomposition removes boundary discontinuities cleanly
+    if ( !fftPPSDecompositionCCS(_padded, vlap, _src_spec, cv::noArray()) ) {
+      CF_ERROR("fftPPSDecompositionCCS() fails");
+      return false;
     }
-    _target_norm = std::sqrt(std::max(sum_t2, 1e-20));
+
+    generateAcfBandpassFilter(_bandpass_filter, _fft_size, 1.0);
 
     return true;
   }
 
-  /*
-   * Cosine similarity between bandpass-filtered restored power spectrum and target Gaussian power spectrum:
-   *
-   *   S_cur(w) = P0(w) * W(w; p)^2 * M_band(w)
-   *   S_ref(w) = G_target(w)^2 * M_band(w)
-   *
-   *   J(p) = sum(S_cur * S_ref) / ( sqrt(sum(S_cur^2)) * sqrt(sum(S_ref^2)) )  in [0, 1]
-   *   E(p) = (1 - J(p))^2 + w_bounds^2 * sum_i max(0, p_min[i] - p[i], p[i] - p_max[i])^2
-   */
-  bool compute(const std::vector<double> & params, std::vector<double> & rhs,
-      cv::Mat_<double> * /*J*/, bool * have_jac) override
+  bool compute(const std::vector<double> & params, double & fval,
+      cv::Mat_<double> * /*g*/, bool * have_grad,
+      cv::Mat_<double> * /*H*/, bool * have_hess) override
   {
-    if ( have_jac ) {
-      *have_jac = false;
+    if ( have_grad ) {
+      *have_grad = false;
+    }
+    if ( have_hess ) {
+      *have_hess = false;
     }
 
     if ( !_gen->generate_inverse_filter(_filter, _fft_size, params, _gain) ) {
-      CF_ERROR("generate_inverse_filter() fails");
       return false;
     }
 
-    if ( _filter.empty() || _filter.size() != _fft_size ) {
-      CF_ERROR("generate_inverse_filter() returned invalid filter size %dx%d (expected %dx%d)",
-          _filter.cols, _filter.rows, _fft_size.width, _fft_size.height);
+    if ( !fftMulSpectrumCCS(_src_spec, _filter, _filtered_spec) ) {
       return false;
     }
 
-    if ( _filter.type() != CV_32FC1 ) {
-      CF_ERROR("generate_inverse_filter() returned invalid filter type %d (CV_32FC1 expected)",
-          _filter.type());
+    const double cross_energy =
+        fftAutoCrossSpectrumWeightedCCS(_filtered_spec, _bandpass_filter, _auto_cross_spec);
+    if ( cross_energy <= 1e-24 ) {
       return false;
     }
 
-    double dot_st = 0.0;
-    double sum_s2 = 0.0;
+    cv::idft(_auto_cross_spec, _acf, cv::DFT_REAL_OUTPUT);
 
-    for ( int y = 0; y < _fft_size.height; ++y ) {
-      const float * p0 = _src_power[y];
-      const float * w = _filter[y];
-      const float * b = _band_mask[y];
-      const float * t = _target_power[y];
+    const int rows = _acf.rows;
+    const int cols = _acf.cols;
+    const int cx = cols / 2;
+    const int cy = rows / 2;
+    const int max_r = std::min({ 7, cx - 1, cy - 1 });
 
-      for ( int x = 0; x < _fft_size.width; ++x ) {
-        const double w2 = double(w[x]) * double(w[x]);
-        const double s_cur = double(p0[x]) * w2 * double(b[x]);
-        const double s_ref = double(t[x]) * double(b[x]);
-        dot_st += s_cur * s_ref;
-        sum_s2 += s_cur * s_cur;
+    // Normalize ACF by cross_energy so peak at (cx, cy) is ~1.0 (scale-invariant)
+    const double inv_norm = 1.0 / cross_energy;
+    const double eps_smooth = 1e-4;
+
+    double sum_pos_w = 0.0;
+    double sum_pos_wr2 = 0.0;
+    double sum_pos_e2 = 0.0;
+    double sum_neg_e2 = 0.0;
+
+    for ( int dy = -max_r; dy <= max_r; ++dy ) {
+      const float * row = _acf[cy + dy];
+      const double dy2 = dy * dy;
+
+      for ( int dx = -max_r; dx <= max_r; ++dx ) {
+        if ( dx == 0 && dy == 0 ) {
+          // Exclude zero lag: uncorrelated white noise amplified by inverse filter lives strictly at (0,0)
+          continue;
+        }
+
+        const double r2 = dx * dx + dy2;
+        if ( r2 > max_r * max_r ) {
+          continue;
+        }
+
+        const double v = (double)row[cx + dx] * inv_norm;
+
+        // Positive lobe -> measures effective core radius^2
+        const double vp = smooth_pos(v, eps_smooth);
+        sum_pos_w += vp;
+        sum_pos_wr2 += vp * r2;
+        sum_pos_e2 += vp * vp;
+
+        // Negative moat (undershoot around central ACF peak) -> measures oversharpening/ringing
+        if ( r2 >= 2.0 ) {
+          const double vn = smooth_pos(-v, eps_smooth);
+          sum_neg_e2 += vn * vn;
+        }
       }
     }
 
-    const double denom = std::sqrt(std::max(sum_s2, 1e-20)) * _target_norm;
-    const double cosine_sim = (denom > 1e-20) ? (dot_st / denom) : 0.0;
-
-    const size_t num_bounds = std::max(_opts.min_params.size(), _opts.max_params.size());
-    rhs.resize(1 + num_bounds);
-
-    // Term 1: Spectral shape mismatch (0 = exact match to target Gaussian profile, 1 = orthogonal)
-    rhs[0] = 100.0 * (1.0 - cosine_sim);
-
-    // Term 2: Internal barrier against non-physical parameter runaway
-    static constexpr double kBoundsBarrierWeight = 100.0;
-    for ( size_t i = 0; i < num_bounds; ++i ) {
-      double penalty = 0.0;
-      if ( i < _opts.min_params.size() && params[i] < _opts.min_params[i] ) {
-        penalty = _opts.min_params[i] - params[i];
-      }
-      else if ( i < _opts.max_params.size() && params[i] > _opts.max_params[i] ) {
-        penalty = params[i] - _opts.max_params[i];
-      }
-      rhs[1 + i] = kBoundsBarrierWeight * penalty;
+    if ( sum_pos_w <= 1e-12 || sum_pos_e2 <= 1e-24 ) {
+      return false;
     }
 
-    return true;
+    const double core_r2 = sum_pos_wr2 / sum_pos_w;
+    const double ring_ratio = sum_neg_e2 / sum_pos_e2;
+
+    // Balance between compact ACF core and negative undershoot moat
+    constexpr double ring_penalty_weight = 25.0;
+    double obj = std::log(std::max(core_r2, 1e-6)) + ring_penalty_weight * ring_ratio;
+
+    // Soft parameter bounds penalty
+    constexpr double bound_penalty_weight = 100.0;
+    if ( _opts.min_params.size() == params.size() ) {
+      for ( size_t i = 0; i < params.size(); ++i ) {
+        if ( params[i] < _opts.min_params[i] ) {
+          const double d = _opts.min_params[i] - params[i];
+          obj += bound_penalty_weight * d * d;
+        }
+      }
+    }
+    if ( _opts.max_params.size() == params.size() ) {
+      for ( size_t i = 0; i < params.size(); ++i ) {
+        if ( params[i] > _opts.max_params[i] ) {
+          const double d = params[i] - _opts.max_params[i];
+          obj += bound_penalty_weight * d * d;
+        }
+      }
+    }
+
+    fval = obj;
+    return std::isfinite(fval);
   }
 
 protected:
   c_ifft_filter_generator * _gen = nullptr;
   c_ifft_filter_optimizer_options _opts;
   double _gain = 6.0;
-  cv::Size _roi_size;
+  cv::Rect _roi;
   cv::Size _fft_size;
-  cv::Mat1f _src_power;
-  cv::Mat1f _band_mask;
-  cv::Mat1f _target_power;
+  cv::Mat1f _padded;
+  cv::Mat1f _src_spec;
+  cv::Mat1f _bandpass_filter;
+  cv::Mat1f _filtered_spec;
+  cv::Mat1f _auto_cross_spec;
   cv::Mat1f _filter;
-  double _target_norm = 1.0;
+  cv::Mat1f _acf;
 };
 
 } // namespace
@@ -221,11 +232,12 @@ bool c_ifft_filter_optimizer::optimize(const cv::Mat & blured_image_patch,
     return false;
   }
 
-  _lm.set_max_iterations(opts.max_iterations);
-  _lm.set_epsx(opts.epsx);
-  _lm.set_epsfn(opts.epsfn);
-  _lm.set_gtol(opts.gtol);
-  _lm.set_initial_lambda(opts.initial_lambda);
+  _solver.set_max_iterations(opts.max_iterations);
+  _solver.set_epsx(opts.epsx);
+  _solver.set_epsfn(opts.epsfn);
+  _solver.set_gtol(opts.gtol);
+  _solver.set_initial_lambda(opts.initial_lambda);
+  _solver.set_fd_step(std::max(opts.fd_step, 1e-2));
 
   cv::Mat gray;
   if ( blured_image_patch.channels() == 1 ) {
@@ -239,13 +251,16 @@ bool c_ifft_filter_optimizer::optimize(const cv::Mat & blured_image_patch,
     gray.convertTo(gray, CV_32F);
   }
 
-  c_fft_filter_lm_callback cb;
+  c_fft_filter_dn_callback cb;
   if ( !cb.setup(cv::Mat1f(gray), inverse_filter_generator, gain, opts, _vlap) ) {
-    CF_ERROR("c_fft_filter_lm_callback::setup() fails");
+    CF_ERROR("c_fft_filter_dn_callback::setup() fails");
     return false;
   }
 
-  _lm.run(cb, params);
+  _solver.run(cb, params);
 
-  return _lm.converged() || _lm.iterations() > 0;
+  CF_DEBUG("DN done: converged=%d stop=%d iters=%d fval=%g",
+      _solver.converged(), (int)_solver.stop_reason(), _solver.iterations(), _solver.fval());
+
+  return _solver.converged() || _solver.iterations() > 0;
 }

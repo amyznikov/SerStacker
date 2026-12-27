@@ -776,7 +776,7 @@ bool lm_refine_camera_pose(cv::Vec3d & A, cv::Vec3d & T,
       robust_threshold = v;
     }
 
-    bool allow_tbb() const final
+    bool allow_parallel() const final
     {
       return false;
     }

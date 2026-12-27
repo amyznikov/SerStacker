@@ -111,6 +111,20 @@ bool fftGenerateGeneralizedGaussianFilter(cv::OutputArray dst, const cv::Size & 
     double fwhm, double gamma, double gain,
     bool inverse, bool centerDC);
 
+/**
+ * Space Isotropic Fractional Laplacian-of-Gaussian (Gamma-spectrum) Band-Pass Filter:
+ * H(w) = (w^2 / w0^2)^alpha * exp(alpha * (1 - w^2 / w0^2)), where w0 = 2*PI / peak_scale.
+ *
+ * @param dst         Output 2D single-channel matrix (CV_32FC1).
+ * @param fftSize     FFT matrix size.
+ * @param peak_scale  Characteristic spatial period/scale in pixels where response peaks (H = gain).
+ * @param order       Filter order alpha (> 0). Controls bandwidth and low-frequency roll-off (~ w^(2*alpha)).
+ *                    alpha = 1.0 corresponds to standard Laplacian of Gaussian (LoG).
+ * @param gain        Peak gain at peak_scale.
+ * @param centerDC    If true, DC is at (w/2, h/2); otherwise at (0, 0).
+ */
+bool fftGenerateFractionalLoGBandFilter(cv::OutputArray dst, const cv::Size & fftSize,
+    double peak_scale, double order, double gain, bool centerDC);
 
 // Space Isotropic Exponential
 // PSF ~ exp(-r / lambda_space)

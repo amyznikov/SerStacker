@@ -252,7 +252,7 @@ bool fftPPSDecompositionCCS(cv::InputArray _src, const cv::Mat1f & VLAP,
     cv::OutputArray P_SPECTRUM, cv::OutputArray S_SPECTRUM);
 
 bool fftPPSDecompositionCCSPlanes(const std::vector<cv::Mat> & planes, const cv::Mat1f & VLAP,
-    std::vector<cv::Mat1f> & P_SPECTRUMS, std::vector<cv::Mat1f> & S_SPECTRUMS);
+    std::vector<cv::Mat> & P_SPECTRUMS, std::vector<cv::Mat> & S_SPECTRUMS);
 
 /**
  * Analytical computation of the 2D Complex CV_32FC2 boundary edges spectrum V via 1D DFT of rows and columns.

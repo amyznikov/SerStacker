@@ -85,11 +85,11 @@ public: // Direct access to internal cache data for debug and advanced visualiza
   {
     return _src_planes;
   }
-  const std::vector<cv::Mat1f>& srcP() const
+  const std::vector<cv::Mat>& srcP() const
   {
     return _src_p;
   }
-  const std::vector<cv::Mat1f>& srcS() const
+  const std::vector<cv::Mat>& srcS() const
   {
     return _src_s;
   }
@@ -113,7 +113,7 @@ public: // Direct access to internal cache data for debug and advanced visualiza
 protected:
   cv::Mat _src_mask;
   std::vector<cv::Mat> _src_planes;
-  std::vector<cv::Mat1f> _src_p, _src_s, _src_v;
+  std::vector<cv::Mat> _src_p, _src_s, _src_v;
   cv::Mat1f _radial_profile;
   cv::Mat1f _inverse_filter;
   std::vector<cv::Mat1f> _src_channels_restored;

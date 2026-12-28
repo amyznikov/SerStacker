@@ -1612,12 +1612,12 @@ bool fftGenerateFractionalLoGBandFilter(cv::OutputArray dst, const cv::Size & ff
     return false;
   }
 
-  if ( peak_scale <= 0.0 ) {
-    peak_scale = 1.0;
-  }
-  if ( order <= 0.0 ) {
-    order = 1.0;
-  }
+//  if ( peak_scale <= 0.0 ) {
+//    peak_scale = 0.1;
+//  }
+//  if ( order <= 0.0 ) {
+//    order = 1.0;
+//  }
 
   dst.create(fftSize, CV_32FC1);
   cv::Mat1f FILTER = dst.getMatRef();
@@ -3731,7 +3731,7 @@ bool fftPPSDecompositionCCS(cv::InputArray _src, const cv::Mat1f & VLAP,
 }
 
 bool fftPPSDecompositionCCSPlanes(const std::vector<cv::Mat> & planes, const cv::Mat1f & VLAP,
-    std::vector<cv::Mat1f> & P_SPECTRUMS, std::vector<cv::Mat1f> & S_SPECTRUMS)
+    std::vector<cv::Mat> & P_SPECTRUMS, std::vector<cv::Mat> & S_SPECTRUMS)
 {
   INSTRUMENT_REGION("");
 

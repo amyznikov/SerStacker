@@ -36,15 +36,17 @@ protected:
   void release_cached_resources() final
   {
     _FILTER.release();
+    _VLAP.release();
   }
 
   void parameter_changed() final
   {
-    release_cached_resources();
+    _FILTER.release();
   }
 
 protected:
   DISPLAY _display = DISPLAY_FILTERED_IMAGE;
+  bool _ppsDecomposition = true;
   bool _swapQuadrants = true;
   bool _lumaOnly = false;
 
@@ -140,6 +142,7 @@ protected:
 
 
   cv::Mat1f _FILTER;
+  cv::Mat1f _VLAP;
 };
 
 #endif /* __c_fft_gaussian_filter_routine_h__ */

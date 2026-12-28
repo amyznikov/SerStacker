@@ -29,8 +29,7 @@ const c_enum_member* members_of<c_fft_filter_routine::DISPLAY>()
 void c_fft_filter_routine::getcontrols(c_control_list & ctls, const ctlbind_context & ctx)
 {
   ctlbind(ctls, "Display: ", CTL_CONTEXT(ctx, _display), "Select image to display");
-  //ctlbind(ctls, "Filter: ", CTL_CONTEXT(ctx, _filterType), "Select filter type");
-//  ctlbind(ctls, "ppsDecomposition", CTL_CONTEXT(ctx, _ppsDecomposition), "");
+  ctlbind(ctls, "ppsDecomposition", CTL_CONTEXT(ctx, _ppsDecomposition), "");
   ctlbind(ctls, "lumaOnly", CTL_CONTEXT(ctx, _lumaOnly), "");
   ctlbind(ctls, "swapQuadrants: ", CTL_CONTEXT(ctx, _swapQuadrants), "swapQuadrants for spectrum displays");
 
@@ -145,6 +144,7 @@ bool c_fft_filter_routine::serialize(c_config_setting settings, bool save)
     SERIALIZE_OPTION(settings, save, *this, _display);
     SERIALIZE_OPTION(settings, save, *this, _lumaOnly);
     SERIALIZE_OPTION(settings, save, *this, _swapQuadrants);
+    SERIALIZE_OPTION(settings, save, *this, _ppsDecomposition);
 
     if ( auto group = SERIALIZE_GROUP(settings, save, "EnabedFilters")) {
       SERIALIZE_OPTION(group, save, *this, enable_gaussian);
@@ -265,6 +265,10 @@ bool c_fft_filter_routine::process(cv::InputOutputArray image, cv::InputOutputAr
 
   const cv::Size fftSize = fftGetOptimalSize(src.size(), cv::Size(), &rc);
 
+  if ( _ppsDecomposition && _VLAP.size() != fftSize ) {
+    fftGenerateDiscreteLaplacianFilter(_VLAP, fftSize, false);
+  }
+
   if ( _FILTER.size() != fftSize ) {
     cv::Mat F;
 
@@ -316,8 +320,6 @@ bool c_fft_filter_routine::process(cv::InputOutputArray image, cv::InputOutputAr
           laplacian_sharp.bwrc, laplacian_sharp.bworder, false);
       updateFilter(_FILTER, F);
     }
-//    if ( enable_laplacian_lpass ) {
-//    }
     if ( enable_drizzle ) {
       fftGenerateDrizzleFilter(F, fftSize, drizzle.drizzle_scale, drizzle.drop_size,
           drizzle.include_src_aperture, drizzle.include_acc_aperture,
@@ -344,9 +346,8 @@ bool c_fft_filter_routine::process(cv::InputOutputArray image, cv::InputOutputAr
   }
 
   std::vector<cv::Mat> real_channels(cn);
-  std::vector<cv::Mat> complex_channels(cn);
 
-  if( _lumaOnly && cn == 3 ) {
+  if ( _lumaOnly && cn == 3 ) {
     cv::Mat tmp;
     cv::cvtColor(src, tmp, cv::COLOR_BGR2YCrCb);
     cv::split(tmp, real_channels);
@@ -357,30 +358,52 @@ bool c_fft_filter_routine::process(cv::InputOutputArray image, cv::InputOutputAr
 
   const int cnmax = _lumaOnly ? 1 : cn;
 
+  std::vector<cv::Mat> work_channels(cnmax);
+  std::vector<cv::Mat> ccs_channels(cnmax);
+  std::vector<cv::Mat> smooth_channels;
+
   for ( int i = 0; i < cnmax; ++i ) {
-    fftCopyMakeBorder(real_channels[i], real_channels[i], fftSize);
-    real_channels[i].convertTo(real_channels[i], CV_32F);
-    fftImageToSpectrum(real_channels[i], complex_channels[i], fftSize, false);
+    fftCopyMakeBorder(real_channels[i], work_channels[i], fftSize);
+    work_channels[i].convertTo(work_channels[i], CV_32F);
   }
 
-  switch (_display) {
-    case DISPLAY_SRC_SPECTRUM_MODULE:
-    case DISPLAY_SRC_SPECTRUM_PHASE: {
+  if ( _ppsDecomposition ) {
+    fftPPSDecompositionCCSPlanes(work_channels, _VLAP, ccs_channels, smooth_channels);
+  }
+  else {
+    for ( int i = 0; i < cnmax; ++i ) {
+      cv::dft(work_channels[i], ccs_channels[i], cv::DFT_REAL_OUTPUT);
+    }
+  }
+
+  switch ( _display ) {
+    case DISPLAY_SRC_SPECTRUM_MODULE: {
       std::vector<cv::Mat> planes(cnmax);
-
-      for( int i = 0; i < cnmax; ++i ) {
-        fftSpectrumToPolar(complex_channels[i], complex_channels[i]);
-        cv::extractChannel(complex_channels[i], planes[i], _display == DISPLAY_SRC_SPECTRUM_MODULE ? 0 : 1);
+      for ( int i = 0; i < cnmax; ++i ) {
+        fftSpectrumMagnitudeCCS(ccs_channels[i], planes[i], _swapQuadrants);
       }
-
-      if( cnmax == 1 ) {
+      if ( cnmax == 1 ) {
         image.move(planes[0]);
       }
       else {
         cv::merge(planes, image);
       }
-      if ( _swapQuadrants ) {
-        fftSwapQuadrants(image);
+      mask.release();
+      return true;
+    }
+
+    case DISPLAY_SRC_SPECTRUM_PHASE: {
+      std::vector<cv::Mat> planes(cnmax);
+      cv::Mat2f polar;
+      for ( int i = 0; i < cnmax; ++i ) {
+        fftSpectrumToPolarCCS(ccs_channels[i], polar, _swapQuadrants);
+        cv::extractChannel(polar, planes[i], 1);
+      }
+      if ( cnmax == 1 ) {
+        image.move(planes[0]);
+      }
+      else {
+        cv::merge(planes, image);
       }
       mask.release();
       return true;
@@ -390,33 +413,37 @@ bool c_fft_filter_routine::process(cv::InputOutputArray image, cv::InputOutputAr
       break;
   }
 
+  const float h0 = _FILTER(0, 0);
+
   for ( int i = 0; i < cnmax; ++i ) {
+    const float src_dc = ccs_channels[i].at<float>(0, 0);
 
-    fftMulSpectrum(complex_channels[i], _FILTER, complex_channels[i]);
+    fftMulSpectrumCCS(ccs_channels[i], _FILTER, ccs_channels[i]);
 
-    if ( _display == DISPLAY_FILTERED_SPECTRUM_MODULE || _display == DISPLAY_FILTERED_SPECTRUM_PHASE ) {
+    if ( _ppsDecomposition && h0 != 0.0f ) {
+      cv::scaleAdd(smooth_channels[i], h0, ccs_channels[i], ccs_channels[i]);
+    }
 
-      fftSpectrumToPolar(complex_channels[i], complex_channels[i]);
+    if ( _display == DISPLAY_FILTERED_SPECTRUM_MODULE ) {
+      fftSpectrumMagnitudeCCS(ccs_channels[i], real_channels[i], _swapQuadrants);
+      continue;
+    }
 
-      cv::extractChannel(complex_channels[i], real_channels[i],
-          _display == DISPLAY_FILTERED_SPECTRUM_MODULE ? 0 : 1);
-
-      if ( _swapQuadrants ) {
-        fftSwapQuadrants(real_channels[i]);
-      }
-
+    if ( _display == DISPLAY_FILTERED_SPECTRUM_PHASE ) {
+      cv::Mat2f polar;
+      fftSpectrumToPolarCCS(ccs_channels[i], polar, _swapQuadrants);
+      cv::extractChannel(polar, real_channels[i], 1);
       continue;
     }
 
     // DISPLAY_FILTERED_IMAGE
-    cv::idft(complex_channels[i], real_channels[i], cv::DFT_SCALE | cv::DFT_REAL_OUTPUT);
+    cv::idft(ccs_channels[i], real_channels[i], cv::DFT_SCALE | cv::DFT_REAL_OUTPUT);
     if ( !rc.empty() ) {
       real_channels[i] = real_channels[i](rc);
     }
   }
 
   if ( _lumaOnly && cn == 3 ) {
-
     if ( _display != DISPLAY_FILTERED_IMAGE ) {
       image.assign(real_channels[0]);
     }

@@ -11,6 +11,7 @@
 #include <core/proc/morphology.h>
 #include <core/proc/morphse.h>
 #include <core/proc/c_ifft_filter_optimizer.h>
+#include <core/proc/tanh.h>
 #include <core/ssprintf.h>
 #include <core/debug.h>
 
@@ -39,6 +40,38 @@ static bool generateChessFilter(cv::Mat1f & bp, const cv::Size & fftSize)
   });
 
   return true;
+}
+
+static void computePatchNorm(const cv::Mat1f & patch, double & L1, double & L2)
+{
+  const cv::Size size = patch.size();
+  const int cx = size.width / 2;
+  const int cy = size.height / 2;
+  const int R = std::min(cx, cy);
+  //const double sigma2 = R * R / 25.0; // R = 5 * sigma
+  const double sigma2 = R * R / 9.0; // R = 3 * sigma
+
+  double sum_w = 0.0;
+  double sum_l1 = 0.0;
+  double sum_l2 = 0.0;
+
+  for ( int y = 0; y < size.height; ++y ) {
+    const float * srcp = patch[y];
+    const double dy = y - cy;
+
+    for ( int x = 0; x < size.width; ++x ) {
+      const double dx = x - cx;
+      const double r2 = dx * dx + dy * dy;
+      const double w = std::exp(-0.5 * r2 / sigma2);
+      const double v = std::abs(srcp[x]);
+      sum_w += w;
+      sum_l1 += w * v;
+      sum_l2 += w * v * v;
+    }
+  }
+
+  L1 = sum_l1 / sum_w;
+  L2 = std::sqrt(sum_l2 / sum_w);
 }
 
 class c_generalized_gaussian_inverse_filter_generator :
@@ -94,11 +127,8 @@ public:
       return false;
     }
 
-    morphological_internal_gradient(_src_image, _src_image,
-        morphse33(), cv::BORDER_REPLICATE);
-
     if ( !fftPPSDecompositionCCS(_src_image, _vlap, _src_spec, cv::noArray()) ) {
-      CF_ERROR("fftPPSDecompositionCCS() fails");
+      CF_ERROR("fftPPSDecompositionCCS(_src_image) fails");
       return false;
     }
 
@@ -119,7 +149,20 @@ public:
       return false;
     }
 
-    const double autoCrossEnergy = fftAutoCrossSpectrumWeightedCCS(_restored_spec, _bp, _auto_cross_spec);
+    cv::idft(_restored_spec, _restored_image, cv::DFT_REAL_OUTPUT | cv::DFT_SCALE);
+
+    morphological_internal_gradient(_restored_image, _grad_image,
+        morphse55(), cv::BORDER_REPLICATE);
+
+    tanh(_grad_image, _grad_image, 1e3);
+    cv::subtract(_grad_image, cv::mean(_grad_image), _grad_image);
+
+    if ( !fftPPSDecompositionCCS(_grad_image, _vlap, _grad_spec, cv::noArray()) ) {
+      CF_ERROR("fftPPSDecompositionCCS(_grad_image) fails");
+      return false;
+    }
+
+    const double autoCrossEnergy = fftAutoCrossSpectrumWeightedCCS(_grad_spec, _bp, _auto_cross_spec);
     if ( autoCrossEnergy <= 0 ) {
       CF_ERROR("fftAutoCrossSpectrumWeightedCCS() fails");
       return false;
@@ -132,34 +175,26 @@ public:
   }
 
   bool compute(double fwhm, double gamma,
-      double & L1, double & L2, double & L12,
-      double & L1_neg, double & L2_neg, double & min_acm)
+      double & L1, double & L2, double & L12)
   {
     if ( !createACM(fwhm, gamma) ) {
       CF_ERROR("createACM() fails");
       return false;
     }
 
-    const cv::Mat1f acm_roi = _acm(_acm_center_roi);
+    const cv::Mat1f acm_roi = _acm; // (_acm_center_roi);
 
-    L1 = cv::norm(acm_roi, cv::NORM_L1);
-    L2 = cv::norm(acm_roi, cv::NORM_L2);
-    L12 = (L2 > 0) ? (L1 / L2) : 0.0;
+    //    L1 = cv::norm(acm_roi, cv::NORM_L1);
+    //    L2 = cv::norm(acm_roi, cv::NORM_L2);
+    computePatchNorm(acm_roi, L1, L2);
+    L12 = L1 / L2;
 
-    cv::Mat1f neg = cv::max(0.0f, -acm_roi);
-    L1_neg = cv::norm(neg, cv::NORM_L1);
-    L2_neg = cv::norm(neg, cv::NORM_L2);
-
-    double minVal = 0.0;
-    cv::minMaxLoc(acm_roi, &minVal, nullptr);
-    min_acm = minVal;
-
-    return std::isfinite(L12) && std::isfinite(L2_neg);
+    return std::isfinite(L12);
   }
 
 protected:
   c_ifft_filter_generator * _gen = nullptr;
-  double _gain = 8.0;
+  double _gain = 6.0;
   cv::Rect _roi;
   cv::Rect _acm_center_roi;
   cv::Size _fftSize;
@@ -169,6 +204,9 @@ protected:
   cv::Mat1f _src_spec;
   cv::Mat1f _filter;
   cv::Mat1f _restored_spec;
+  cv::Mat1f _restored_image;
+  cv::Mat1f _grad_image;
+  cv::Mat1f _grad_spec;
   cv::Mat1f _auto_cross_spec;
   cv::Mat1f _acm;
 };
@@ -185,7 +223,7 @@ bool c_alpha_test_routine::serialize(c_config_setting settings, bool save)
 
 void c_alpha_test_routine::getcontrols(c_control_list & ctls, const ctlbind_context & ctx)
 {
-  // no controls defined
+  ctlbind(ctls, "dump", CTL_CONTEXT(ctx, _dump));
 }
 
 bool c_alpha_test_routine::process(cv::InputOutputArray image, cv::InputOutputArray mask)
@@ -214,62 +252,70 @@ bool c_alpha_test_routine::process(cv::InputOutputArray image, cv::InputOutputAr
     gray.convertTo(patch, CV_32F);
   }
 
-  constexpr double gain = 8.0;
-  constexpr double neg_penalty_weight = 1e5;
-
-  c_generalized_gaussian_inverse_filter_generator gen;
-  c_l12_evaluator eval;
-
-  if ( !eval.setup(patch, &gen, gain) ) {
-    CF_ERROR("eval.setup() fails");
-    return false;
+  if ( true ) {
+    double L1, L2, L12;
+    computePatchNorm(patch, L1, L2);
+    L12 = L1 / L2;
+    CF_DEBUG("patch: L1=%12.6f L2=%12.6f L12=%12.6f", L1, L2, L12);
   }
 
-  c_stdio_file fp;
-  if ( !fp.open("alpha_test.log", "w") ) {
-    CF_ERROR("fp.open() fails");
-  }
-  else {
-    fprintf(fp, "I\tfwhm\tgamma\tL1\tL2\tL12\tL1_neg\tL2_neg\tmin_acm\tcost\n");
-  }
 
-  double best_fwhm = 0.0;
-  double best_gamma = 0.0;
-  double best_cost = std::numeric_limits<double>::infinity();
+  if ( _dump ) {
 
-  CF_DEBUG("===== L1/L2 + NEG ACM PENALTY GRID SCAN (patch=%dx%d, gain=%g) =====",
-      patch.cols, patch.rows, gain);
+    constexpr double gain = 6.0;
 
-  int i = 0;
-  for ( double fwhm = 0.5; fwhm <= 10.0 + 1e-9; fwhm += 0.1 ) {
-    for ( double gamma = 0.5; gamma <= 5.0 + 1e-9; gamma += 0.1 ) {
-      ++i;
+    c_generalized_gaussian_inverse_filter_generator gen;
+    c_l12_evaluator eval;
 
-      double L1 = 0, L2 = 0, L12 = 0;
-      double L1_neg = 0, L2_neg = 0, min_acm = 0;
-      if ( !eval.compute(fwhm, gamma, L1, L2, L12, L1_neg, L2_neg, min_acm) ) {
-        continue;
-      }
+    if ( !eval.setup(patch, &gen, gain) ) {
+      CF_ERROR("eval.setup() fails");
+      return false;
+    }
 
-      const double cost = L12 + neg_penalty_weight * (L2_neg * L2_neg);
+    c_stdio_file fp;
+    if ( !fp.open("alpha_test.log", "w") ) {
+      CF_ERROR("fp.open() fails");
+    }
+    else {
+      fprintf(fp, "I\tfwhm\tgamma\tL1\tL2\tL12\n");
+    }
 
-      if ( fp.is_open() ) {
-        fprintf(fp, "%6d\t%+12.3f\t%+12.3f\t%12.6f\t%12.6f\t%12.6f\t%12.6f\t%12.6f\t%12.6f\t%12.6f\n",
-            i, fwhm, gamma, L1, L2, L12, L1_neg, L2_neg, min_acm, cost);
-      }
+    double best_raw_fwhm = 0.0, best_raw_gamma = 0.0;
+    double best_L12 = std::numeric_limits<double>::infinity();
 
-      if ( cost < best_cost ) {
-        best_cost = cost;
-        best_fwhm = fwhm;
-        best_gamma = gamma;
+    CF_DEBUG("===== POST-GRADIENT ACM GRID SCAN (patch=%dx%d, gain=%g) =====",
+        patch.cols, patch.rows, gain);
+
+    int i = 0;
+    for ( double fwhm = 0.5; fwhm <= 8; fwhm += 0.1 ) {
+      for ( double gamma = 0.5; gamma <= 5.0; gamma += 0.1 ) {
+        ++i;
+
+        double L1 = 0, L2 = 0, L12 = 0;
+        if ( !eval.compute(fwhm, gamma, L1, L2, L12) ) {
+          continue;
+        }
+
+        // CF_DEBUG("i=%d fwhm=%9.3f gamma=%9.3f L1=%12.6f L2=%12.6f L12=%12.6f", i, fwhm, gamma, L1, L2, L12);
+
+        if ( fp.is_open() ) {
+          fprintf(fp, "%6d\t%+12.3f\t%+12.3f\t%12.6f\t%12.6f\t%12.6f\n",
+              i, fwhm, gamma, L1, L2, L12);
+        }
+
+        if ( L12 < best_L12 ) {
+          best_L12 = L12;
+          best_raw_fwhm = fwhm;
+          best_raw_gamma = gamma;
+        }
       }
     }
+
+    fp.close();
+
+    CF_DEBUG("===== BEST RAW L12 : fwhm=%.2f gamma=%.2f L12=%.6f =====",
+        best_raw_fwhm, best_raw_gamma, best_L12);
   }
-
-  fp.close();
-
-  CF_DEBUG("===== BEST: fwhm=%.2f gamma=%.2f cost=%.6f =====",
-      best_fwhm, best_gamma, best_cost);
 
   return true;
 }

@@ -383,7 +383,7 @@ protected:
 
       J->create(M, (int) rhs_size);
 
-      auto eval_jac_range = [&](int j_begin, int j_end) -> bool {
+      const auto eval_jac = [&](int j_begin, int j_end) -> bool {
         std::vector<_Tp> P = params;
         std::vector<_Tp> rhs1, rhs2;
 
@@ -425,7 +425,7 @@ protected:
       };
 
       if( !use_parallel ) {
-        if( !eval_jac_range(0, M) ) {
+        if( !eval_jac(0, M) ) {
           return false;
         }
       }
@@ -433,7 +433,7 @@ protected:
         std::atomic<bool> failed(false);
         parallel_for(0, M, [&](const auto & range) {
           if ( !failed.load(std::memory_order_relaxed) ) {
-            if ( !eval_jac_range(rbegin(range), rend(range)) ) {
+            if ( !eval_jac(rbegin(range), rend(range)) ) {
               failed.store(true, std::memory_order_relaxed);
             }
           }
@@ -492,8 +492,7 @@ protected:
       }
     }
     else {
-      struct index_t
-      {
+      struct index_t {
         int i, j;
       };
       std::vector<index_t> index;
@@ -506,8 +505,7 @@ protected:
       }
 
       parallel_loop(0, (int) index.size(), [&](int p) {
-        const int i = index[p].i;
-        const int j = index[p].j;
+        const int i = index[p].i, j = index[p].j;
         H(i, j) = (_Tp)_J.row(i).dot(_J.row(j));
       });
     }

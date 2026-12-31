@@ -198,7 +198,7 @@ public:
     constexpr double machine_eps = std::numeric_limits<_Tp>::epsilon();
     constexpr double safe_min = std::numeric_limits<_Tp>::min();
 
-    const int M = static_cast<int>(params.size());
+    const int M = int(params.size());
     const int max_iterations = std::max(1, _max_iterations);
     const double xtol = _xtol;
     const double ftol = _ftol;

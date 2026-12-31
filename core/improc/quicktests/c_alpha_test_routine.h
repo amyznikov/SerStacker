@@ -24,20 +24,12 @@ class c_alpha_test_routine :
     public c_image_processor_routine
 {
 public:
-//  enum DISPLAY {
-//    DISPLAY_SRC,
-//    DISPLAY_TOPHAT,
-//    DISPLAY_TOPMASK,
-//  };
-
   DECLATE_IMAGE_PROCESSOR_CLASS_FACTORY(c_alpha_test_routine,
       "alpha_test", "Alpha Test");
 
   bool serialize(c_config_setting settings, bool save) final;
   bool process(cv::InputOutputArray image, cv::InputOutputArray mask = cv::noArray()) final;
   static void getcontrols(c_control_list & ctls, const ctlbind_context & ctx);
-
-protected:
 };
 
 #endif /* __c_alpha_test_routine_h__ */

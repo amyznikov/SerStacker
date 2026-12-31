@@ -10,7 +10,7 @@
 #define __c_ifft_filter_optimizer_h__
 
 #include <opencv2/opencv.hpp>
-#include "damped_newton.h"
+#include <core/proc/damped_newton.h>
 
 /* interface */
 struct c_ifft_filter_generator
@@ -25,6 +25,11 @@ struct c_ifft_filter_optimizer_options
   // Optional soft parameter bounds set by caller routine (empty = disabled)
   std::vector<double> min_params;
   std::vector<double> max_params;
+
+  // Optional generic regularization factor, adapt that for particular needs.
+  double lambda = 1e4;
+  bool dump_debug_images = false;
+
 
   // Damped Newton solver settings
   int max_iterations = 50;
@@ -52,7 +57,6 @@ public:
 
 protected:
   c_damped_newtond_solver _solver;
-  cv::Mat1f _vlap;
 };
 
 #endif /* __c_ifft_filter_optimizer_h__ */

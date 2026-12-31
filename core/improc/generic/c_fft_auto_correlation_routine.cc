@@ -211,7 +211,8 @@ void c_fft_auto_correlation_routine::generateBandpassFilter()
           const int sign = ((x + y) & 1) ? -1 : 1;
           const float u2 = float(fx * fx) * ilambda_x2;
           const float rho2 = u2 + v2;
-          fltp[x] = sign * rho2 * rho2 * std::exp(-rho2);
+          //fltp[x] = sign * rho2 * rho2 * std::exp(-rho2);
+          fltp[x] = sign * rho2 * std::exp(-rho2);
         }
       }
     });
@@ -268,7 +269,7 @@ bool c_fft_auto_correlation_routine::setCurrentImage(cv::InputArray currentImage
   const cv::Rect validROI(0, 0, _currentValidSize.width, _currentValidSize.height);
   const cv::Mat1f activeImg = _scaledCurrentImage(validROI);
   const cv::Mat1b activeMsk = _scaledCurrentMask(validROI);
-  if ( _normalize_correlation_map ) {
+  if ( _zeromean ) {
     const cv::Scalar meanVal = cv::mean(activeImg, activeMsk);
     cv::subtract(activeImg, meanVal, activeImg, activeMsk);
   }
@@ -433,7 +434,8 @@ bool c_fft_auto_correlation_routine::serialize(c_config_setting settings, bool s
     SERIALIZE_OPTION(settings, save, *this, _csigma);
     SERIALIZE_OPTION(settings, save, *this, _calpha);
     SERIALIZE_OPTION(settings, save, *this, _apodizationSize);
-    SERIALIZE_OPTION(settings, save, *this, _normalize_correlation_map);
+    SERIALIZE_OPTION(settings, save, *this, _normalized);
+    SERIALIZE_OPTION(settings, save, *this, _zeromean);
     return true;
   }
   return false;
@@ -442,8 +444,8 @@ bool c_fft_auto_correlation_routine::serialize(c_config_setting settings, bool s
 void c_fft_auto_correlation_routine::getcontrols(c_control_list & ctls, const ctlbind_context & ctx)
 {
   ctlbind(ctls, "Display", CTL_CONTEXT(ctx, _display), "Select image to display");
-  ctlbind(ctls, "normalized", CTL_CONTEXT(ctx, _normalize_correlation_map),
-      "Normalize correlation map to [-1..1] Pearson correlation coefficient (peak = 1.0)");
+  ctlbind(ctls, "normalized", CTL_CONTEXT(ctx, _normalized), "Normalize correlation map by signal energy");
+  ctlbind(ctls, "zeromean", CTL_CONTEXT(ctx, _zeromean), "Normalize correlation map by subtract mean");
   ctlbind(ctls, "downscaleFactor", ctx,  &this_class::downscaleFactor, &this_class::set_downscaleFactor, "");
   ctlbind(ctls, "gsigma", ctx,  &this_class::gsigma, &this_class::set_gsigma, "");
   ctlbind(ctls, "csigma", ctx,  &this_class::csigma, &this_class::set_csigma, "");
@@ -480,12 +482,10 @@ bool c_fft_auto_correlation_routine::process(cv::InputOutputArray image, cv::Inp
 
   switch (_display) {
     case DISPLAY_CORRELATION_MAP: {
-      if ( !_normalize_correlation_map ) {
+      if ( !_normalized ) {
         _autoCorrelationMap.copyTo(image);
       }
       else {
-        //        const double scale = 1. / std::sqrt(_fftSize.area() * _crossSpectrumEnergy);
-        //const double scale = 1.0;// / std::sqrt(_fftSize.area());
         const double scale = 1.0 / _crossSpectrumEnergy;
         _autoCorrelationMap.convertTo(image, CV_32F, scale);
       }

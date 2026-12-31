@@ -26,6 +26,8 @@ public:
   bool process(cv::InputOutputArray image, cv::InputOutputArray mask = cv::noArray()) final;
   static void getcontrols(c_control_list & ctls, const ctlbind_context & ctx);
 
+protected:
+  bool _print_debug = false;
 };
 
 

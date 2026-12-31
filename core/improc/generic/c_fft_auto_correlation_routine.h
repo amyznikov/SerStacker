@@ -106,7 +106,8 @@ protected: // Controlling parameters
   double _csigma = 0;
   double _calpha = 0;
   int _apodizationSize = 0;
-  bool _normalize_correlation_map = false;
+  bool _normalized = false;
+  bool _zeromean = true;
   bool _printDebug = false;
 
 protected: // Cached data

@@ -91,7 +91,6 @@
 #include "generic/c_dct_auto_correlation_routine.h"
 #include "generic/c_radon_transfrom_routine.h"
 #include "generic/c_apodization_routine.h"
-#include "generic/c_fit_generalized_gaussian_routine.h"
 
 #include "generic/c_reduce_image_routine.h"
 #include "generic/c_set_pixels_routine.h"
@@ -382,7 +381,6 @@ void c_image_processor_routine::register_all()
     register_class_factory(c_dct_auto_correlation_routine::class_factory_instance());
     register_class_factory(c_radon_transfrom_routine::class_factory_instance());
     register_class_factory(c_apodization_routine::class_factory_instance());
-    register_class_factory(c_fit_generalized_gaussian_routine::class_factory_instance());
 
     register_class_factory(c_local_minmax_routine::class_factory_instance());
     register_class_factory(c_asi_frame_check_routine::class_factory_instance());

@@ -32,7 +32,6 @@ public:
   static void getcontrols(c_control_list & ctls, const ctlbind_context & ctx);
 
 protected:
-  bool _dump = false;
 };
 
 #endif /* __c_alpha_test_routine_h__ */

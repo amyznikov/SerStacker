@@ -338,8 +338,8 @@ static inline constexpr auto * file_name(const char * const path)
 
 static void do_plogv(int pri, const char * file, const char * func, int line, const char * format, va_list arglist)
 {
-  char ctime_string[32] = "";
-  char msgbuf[4096] = "";
+  thread_local char ctime_string[32] = "";
+  thread_local char msgbuf[16 * 1024] = "";
 
   if ( logfunc || fplog || (enable_error_log_ && pri <= CF_LOG_ERROR) ) {
     get_current_time_string(ctime_string);
@@ -357,7 +357,7 @@ static void do_plogv(int pri, const char * file, const char * func, int line, co
   }
 
   if ( logfunc ) {
-    char buf[4096] = "";
+    thread_local char buf[16 * 1024] = "";
     snprintf(buf, sizeof(buf) - 1, "|%c|%6d|%s| %s %s() %4d : %s", pric(pri), (int) get_tid(), ctime_string, file, func, line, msgbuf);
     logfunc(logcontext, buf);
   }
@@ -450,8 +450,8 @@ static inline double get_timestamp_ns(void)
   return (double) (t.tv_sec * 1e9 + t.tv_nsec);
 }
 
-c_scope_timer::c_scope_timer(const std::string_view *  _function, const char * _scope)
-  : _tstamp(get_timestamp_ns())
+c_scope_timer::c_scope_timer(const std::string_view *  _function, const char * _scope) :
+    _tstamp(get_timestamp_ns())
 {
   // check if call graph for this thread was already created
   if ( !_mygraph ) {

@@ -205,5 +205,10 @@ std::string get_self_exe_path(void);
  * */
 std::string get_self_exe_cmdline(void);
 
+/*
+ * Return full path to closest config directory
+ * */
+std::string get_closest_config_directory();
+
 ///////////////////////////////////////////////////////////////////////////////
 #endif /* __readdir_h__ */

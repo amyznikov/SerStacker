@@ -1231,5 +1231,17 @@ std::string get_self_exe_cmdline(void)
   return cmdline;
 }
 
+/*
+ * Return full path to closest config directory
+ * */
+std::string get_closest_config_directory()
+{
+  struct stat info;
 
+  const std::string closest_to_exe_path = get_self_exe_path() + "./config";
+  if( stat(closest_to_exe_path.c_str(), &info) == 0 && (info.st_mode & S_IFDIR) ) {
+    return closest_to_exe_path;
+  }
 
+  return get_home_directory() + "./config";
+}

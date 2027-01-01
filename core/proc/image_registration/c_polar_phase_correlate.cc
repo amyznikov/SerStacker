@@ -8,7 +8,6 @@
  */
 
 #include "c_polar_phase_correlate.h"
-#include <opencv2/geometry.hpp>
 #include <core/proc/run-loop.h>
 #include <core/proc/fft.h>
 #include <core/proc/divide.h>
@@ -18,6 +17,10 @@
 #include <core/proc/morphse.h>
 #include <core/ssprintf.h>
 #include <core/debug.h>
+
+#if (CV_VERSION_MAJOR >= 5)
+# include <opencv2/geometry.hpp>
+#endif
 
 static int getOptimalFFTSizeDown(int size)
 {

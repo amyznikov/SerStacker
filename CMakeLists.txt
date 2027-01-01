@@ -35,6 +35,7 @@ endif ()
 if(WIN32)
   message(STATUS "WIN32 Detected")
   set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--stack,16000000")
+  add_compile_definitions(WIN32_LEAN_AND_MEAN)
 endif()
 
 message(STATUS "Detected architecture: ${APP_ARCH}")

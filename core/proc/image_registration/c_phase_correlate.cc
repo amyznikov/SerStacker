@@ -5,10 +5,13 @@
  *      Author: amyznikov
  */
 #include "c_phase_correlate.h"
-#include <opencv2/geometry.hpp>
 #include <core/proc/run-loop.h>
 #include <core/proc/fft.h>
 #include <core/debug.h>
+
+#if (CV_VERSION_MAJOR >= 5)
+# include <opencv2/geometry.hpp>
+#endif
 
 namespace {
 using PeakMetrics = c_phase_correlate :: PeakMetrics;

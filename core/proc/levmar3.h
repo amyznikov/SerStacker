@@ -41,6 +41,9 @@ public:
      * Mx1 vector v
      *  v(i) += J(i)*(f(x) - y)
      *
+     * if valid_points is requested, the compute() must return also the number of pts
+     * used to compute residuals to allow correct estimation of final RMSE.
+     *
      * Returns sum of squared residuals: rhs = sum((f(x) - y)^2),
      * or < 0 on failure / invalid parameters.
      */

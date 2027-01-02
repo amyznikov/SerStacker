@@ -344,10 +344,14 @@ QIndigoFocuserWidget::QIndigoFocuserWidget(QWidget * parent) :
     logWidget_ctl->setReadOnly(true);
     logWidget_ctl->setWordWrapMode(QTextOption::NoWrap);
     logWidget_ctl->setMaximumBlockCount(1000);
-    logWidget_ctl->document()->setDefaultFont(QFont("Monospace", 9));
 
-    indigo_log_message_handler =
-        &ThisClass::on_indigo_log_message;
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    font.setPointSize(11);
+    font.setStyleHint(QFont::Monospace);
+    logWidget_ctl->document()->setDefaultFont(font);
+
+    indigo_log_message_handler = &ThisClass::on_indigo_log_message;
+    logWidget_ctl->viewport()->installEventFilter(this);
   }
   ///////////////////////////////////////////////
 
@@ -1302,8 +1306,7 @@ void QIndigoFocuserWidget::setFocuserSpeed(int value)
             value);
 
     if( status != INDIGO_OK ) {
-      INDIGO_ERROR("%s(): client_->change_number_property('%s') fails: "
-          "status=%d\n",
+      INDIGO_ERROR("%s(): client_->change_number_property('%s') fails: status=%d\n",
           __func__,
           FOCUSER_SPEED_PROPERTY_NAME,
           status);
@@ -1323,6 +1326,39 @@ void QIndigoFocuserWidget::onFocuserSpeedControlValueChanged(int value)
 
 
 //////////////////////////////////////////////////////////////////////////
+
+bool QIndigoFocuserWidget::eventFilter(QObject * obj, QEvent * event)
+{
+  if( logWidget_ctl && obj == logWidget_ctl->viewport() && event->type() == QEvent::Wheel ) {
+
+    QWheelEvent * wheelEvent = static_cast<QWheelEvent*>(event);
+
+    if( wheelEvent->modifiers() & Qt::ControlModifier ) {
+
+      QFont font = logWidget_ctl->document()->defaultFont();
+      int currentSize = font.pointSize();
+      if( currentSize <= 0 ) {
+        currentSize = 11;
+      }
+
+      if( wheelEvent->angleDelta().y() > 0 ) {
+        currentSize += 1;
+      }
+      else {
+        currentSize = qMax(6, currentSize - 1);
+      }
+
+      QFont newFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+      newFont.setPointSize(currentSize);
+      newFont.setStyleHint(QFont::Monospace);
+      logWidget_ctl->document()->setDefaultFont(newFont);
+
+      return true;
+    }
+  }
+
+  return Base::eventFilter(obj, event);
+}
 
 #if QT_CONFIG(wheelevent)
 void QIndigoFocuserWidget::wheelEvent(QWheelEvent * event)

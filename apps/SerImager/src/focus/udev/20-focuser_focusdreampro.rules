@@ -1,0 +1,9 @@
+# Astro-Gadget focuser_focusdreampro
+# 
+# Copy this file into /etc/udev/rules.d/
+# sudo cp 20-focuser_focusdreampro.rules /etc/udev/rules.d/
+# sudo udevadm control --reload-rules
+#
+# It may be also need to set USBAUTO="false" в /etc/default/gpsd
+#
+ACTION=="add", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", GROUP="users", MODE="0666", ENV{GPSD_IGNORE}="1", ENV{ID_MM_DEVICE_IGNORE}="1"

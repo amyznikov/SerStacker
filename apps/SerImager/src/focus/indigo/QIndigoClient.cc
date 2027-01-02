@@ -140,8 +140,7 @@ bool get_connection_status(const indigo_property * connection_status_property,
 {
 
   if( connection_status ) {
-    *connection_status =
-        INDIGO_CONNECTION_STATUS_UNKNOWN;
+    *connection_status = INDIGO_CONNECTION_STATUS_UNKNOWN;
   }
 
   if( match_property_name(connection_status_property, CONNECTION_PROPERTY_NAME) ) {
@@ -150,8 +149,7 @@ bool get_connection_status(const indigo_property * connection_status_property,
       if( match_item_name(connection_status_property->items[i], CONNECTION_CONNECTED_ITEM_NAME) ) {
         if( connection_status_property->items[i].sw.value ) {
           if( connection_status ) {
-            *connection_status =
-                INDIGO_CONNECTION_STATUS_CONNECTED;
+            *connection_status = INDIGO_CONNECTION_STATUS_CONNECTED;
           }
           return true;
         }
@@ -159,8 +157,7 @@ bool get_connection_status(const indigo_property * connection_status_property,
       else if( match_item_name(connection_status_property->items[i], CONNECTION_DISCONNECTED_ITEM_NAME) ) {
         if( connection_status_property->items[i].sw.value ) {
           if( connection_status ) {
-            *connection_status =
-                INDIGO_CONNECTION_STATUS_DISCONNECTED;
+            *connection_status = INDIGO_CONNECTION_STATUS_DISCONNECTED;
           }
           return true;
         }
@@ -176,8 +173,7 @@ bool get_focuser_move_direction(const indigo_property * focuser_direction_proper
     /*out*/ INDIGO_FOCUSER_MOVE_DIRECTION * direction)
 {
   if( direction ) {
-    *direction =
-        INDIGO_FOCUSER_MOVE_DIRECTION_UNKNOWN;
+    *direction = INDIGO_FOCUSER_MOVE_DIRECTION_UNKNOWN;
   }
 
   if( match_property_name(focuser_direction_property, FOCUSER_DIRECTION_PROPERTY_NAME) ) {

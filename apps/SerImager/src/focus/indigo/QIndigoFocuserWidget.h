@@ -58,7 +58,6 @@ protected:
   void enumerateCurrentDeviceProperties();
   void setFocuserSpeed(int value);
 
-
 protected Q_SLOTS:
   void onIndigoClientAttach();
   void onIndigoClientDefineProperty(const indigo_device * device, const indigo_property * property, const QString & message);
@@ -184,6 +183,7 @@ protected:
   } focuser_temperature;
 
 protected: // overrides
+  bool eventFilter(QObject *obj, QEvent *event) override;
 #if QT_CONFIG(wheelevent)
   void wheelEvent(QWheelEvent *event) override;
 #endif

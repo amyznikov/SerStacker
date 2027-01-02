@@ -842,8 +842,6 @@ void MainWindow::onCurrentDisplayImageChanged()
   }
 }
 
-#if 1
-// New code, trying to make working now
 void MainWindow::setupIndigoFocuser()
 {
 #if HAVE_INDIGO
@@ -854,13 +852,12 @@ void MainWindow::setupIndigoFocuser()
       _indigoClient = new QIndigoClient("SerImager", this);
     }
 
-    _indigoFocuserDock =
-        addCustomDock(this,
-            Qt::RightDockWidgetArea,
-            "indigoFocuserDock",
-            "Indigo focuser",
-            _indigoFocuser = new QIndigoFocuserWidget(this),
-            menuView);
+    _indigoFocuserDock = addCustomDock(this,
+        Qt::RightDockWidgetArea,
+        "indigoFocuserDock",
+        "Indigo focuser",
+        _indigoFocuser = new QIndigoFocuserWidget(this),
+        menuView);
 
     _indigoFocuser->setIndigoClient(_indigoClient);
     _indigoFocuserDock->hide();
@@ -868,6 +865,7 @@ void MainWindow::setupIndigoFocuser()
     /* This shall be set only before connecting */
     indigo_use_host_suffix = true;
     indigo_set_log_level(INDIGO_LOG_INFO);
+    // indigo_set_log_level(INDIGO_LOG_DEBUG);
 
     indigo_result status;
 
@@ -883,50 +881,6 @@ void MainWindow::setupIndigoFocuser()
   }
 #endif // HAVE_INDIGO
 }
-#else
-// old code, worked before recent changes
-void MainWindow::setupIndigoFocuser()
-{
-#if HAVE_INDIGO
-  static bool inidigo_initialized = false;
-  if( !inidigo_initialized ) {
-
-    if( !_indigoClient ) {
-      _indigoClient = new QIndigoClient("SerImager", this);
-    }
-
-    /* This shall be set only before connecting */
-    indigo_use_host_suffix = true;
-    indigo_set_log_level(INDIGO_LOG_INFO);
-
-    indigo_result status;
-
-    if( (status = _indigoClient->start()) != INDIGO_OK ) {
-      QMessageBox::critical(this, "ERROR",
-          "_indigoClient.start() fails");
-    }
-    else if( (status = _indigoClient->load_driver("indigo_focuser_focusdreampro")) ) {
-      QMessageBox::critical(this, "ERROR",
-          "_indigoClient.loadIndigoDriver(indigo_focuser_focusdreampro) fails");
-    }
-
-    inidigo_initialized = true;
-
-    _indigoFocuserDock =
-        addCustomDock(this,
-            Qt::RightDockWidgetArea,
-            "indigoFocuserDock",
-            "Indigo focuser",
-            _indigoFocuser = new QIndigoFocuserWidget(this),
-            menuView);
-
-    _indigoFocuser->setIndigoClient(_indigoClient);
-    _indigoFocuserDock->hide();
-
-  }
-#endif // HAVE_INDIGO
-}
-#endif
 
 void MainWindow::setupDisplayImageVideoWriter()
 {

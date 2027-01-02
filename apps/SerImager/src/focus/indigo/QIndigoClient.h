@@ -111,17 +111,16 @@ private:
       indigo_property *property,
       const char *message);
 
-  // callback called when device broadcast a message
-#if INDIGO_VERSION_MAJOR_MINOR >= 0x0300
+  // indigo3 callback called when device broadcast a message
   static indigo_result indigo_client_send_message(indigo_client *client,
       indigo_device *device,
       indigo_property *property,
       const char *message);
-#else
+
+  // indigo2 callback called when device broadcast a message
   static indigo_result indigo_client_send_message(indigo_client *client,
       indigo_device *device,
       const char *message);
-#endif
 
   // callback called when client is detached from the bus
   static indigo_result indigo_client_detach(indigo_client *client);
@@ -218,6 +217,9 @@ bool get_focuser_speed(const indigo_property * focuser_speed_property,
  */
 bool get_focuser_temperature(const indigo_property * focuser_temperature_property,
     /*out */ double * temperature);
+
+// for testing the focuser interface to dynamically discover devices at runtime
+bool is_focuser_device(const indigo_property * property);
 
 
 inline bool match_property_name(const indigo_property * property, const char * name)

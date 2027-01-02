@@ -36,7 +36,7 @@ public:
   bool canMoveFocusNow() const;
   bool isMovingFocusNow() const;
 
-signals:
+Q_SIGNALS:
   void focuserConnectionStateChanged();
   void focuserMoveDirectionChanged();
   void focuserPositionChanged();
@@ -46,6 +46,9 @@ signals:
   void focuserTemperatureChanged();
 
 protected:
+  void resetFocuserState();
+  void registerFocuserDevice(const QString & deviceName);
+  void unregisterFocuserDevice(const QString & deviceName);
   void updateCurrentDeviceProperties(const indigo_property * property, const QString & message);
   void abortCurrentMotion();
   void moveFocusToPosition(int target_pos);
@@ -160,7 +163,7 @@ protected Q_SLOTS:
 
   // FOCUSER SPEED
 protected:
-  struct focuser_speed {
+  struct c_focuser_speed {
     int value = 0;
     int min_value = 0;
     int max_value = 0;
@@ -173,8 +176,6 @@ protected:
 protected Q_SLOTS:
   void onFocuserSpeedControlValueChanged(int value);
 
-
-
   // FOCUSER TEMPERATURE
 protected:
   struct c_focuser_temperature {
@@ -183,10 +184,6 @@ protected:
   } focuser_temperature;
 
 protected: // overrides
-  //void mousePressEvent(QMouseEvent *event) override;
-  //void mouseReleaseEvent(QMouseEvent *event) override;
-//  void mouseDoubleClickEvent(QMouseEvent *event) override;
-//  void mouseMoveEvent(QMouseEvent *event) override;
 #if QT_CONFIG(wheelevent)
   void wheelEvent(QWheelEvent *event) override;
 #endif

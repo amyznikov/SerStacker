@@ -75,16 +75,15 @@ std::string dump_indigo_property(const indigo_property * property)
     s = "property: nullptr\n";
   }
   else {
-    s =
-        ssprintf("property: device='%s' name='%s' group='%s' label='%s' hints='%s' state=%d type=%d perm=%d\n",
-            property->device,
-            property->name,
-            property->group,
-            property->label,
-            property->hints,
-            property->state,
-            property->type,
-            property->perm);
+    s = ssprintf("property: device='%s' name='%s' group='%s' label='%s' hints='%s' state=%d type=%d perm=%d\n",
+        property->device,
+        property->name,
+        property->group,
+        property->label,
+        property->hints,
+        property->state,
+        property->type,
+        property->perm);
 
     for( int i = 0; i < property->count; ++i ) {
       switch (property->type) {
@@ -100,12 +99,11 @@ std::string dump_indigo_property(const indigo_property * property)
             property->items[i].name,
             property->items[i].label,
             property->items[i].hints,
-            property->items[i].number.value,
+            property->items[i].number.value,    ///< item value (for number properties)
             property->items[i].number.format,   ///< item format (for number properties)
             property->items[i].number.min,      ///< item min value (for number properties)
             property->items[i].number.max,      ///< item max value (for number properties)
             property->items[i].number.step,     ///< item increment value (for number properties)
-            property->items[i].number.value,    ///< item value (for number properties)
             property->items[i].number.target);  ///< item target value (for number properties)
         break;
       case INDIGO_SWITCH_VECTOR:       ///< logical values representing “on” and “off” state
@@ -333,14 +331,41 @@ bool get_focuser_temperature(const indigo_property * focuser_temperature_propert
   return false;
 }
 
+// for testing the focuser interface to dynamically discover devices at runtime
+bool is_focuser_device(const indigo_property * property)
+{
+  if( property ) {
 
-QIndigoClient::QIndigoClient(const QString & name, QObject * parent)
-  : Base(parent)
+    // Check the INFO -> DEVICE_INTERFACE property arrives as soon as the device appears before the CONNECTION event
+    if( match_property_name(property, INFO_PROPERTY_NAME) ) {
+      for( int i = 0; i < property->count; ++i ) {
+        if( match_item_name(property->items[i], INFO_DEVICE_INTERFACE_ITEM_NAME) ) {
+          char * endptr = nullptr;
+          const unsigned long iface = strtoul(property->items[i].text.value, &endptr, 0);
+          if( endptr != property->items[i].text.value && (iface & INDIGO_INTERFACE_FOCUSER) ) {
+            return true;
+          }
+        }
+      }
+    }
+
+    // Fallback: appearance of focuser-specific properties in case the INFO has not yet been parsed or was skipped
+    if( match_property_name(property, FOCUSER_POSITION_PROPERTY_NAME) ||
+        match_property_name(property, FOCUSER_STEPS_PROPERTY_NAME) ||
+        match_property_name(property, FOCUSER_DIRECTION_PROPERTY_NAME) ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+
+QIndigoClient::QIndigoClient(const QString & name, QObject * parent) :
+    Base(parent)
 {
   // client name
-  strncpy(_indigo.name,
-      name.toUtf8().data(),
-      INDIGO_NAME_SIZE - 1);
+  strncpy(_indigo.name, name.toUtf8().data(), INDIGO_NAME_SIZE - 1);
 }
 
 QIndigoClient::~QIndigoClient()
@@ -410,10 +435,7 @@ void QIndigoClient::stop()
 
 indigo_result QIndigoClient::indigo_client_attach(indigo_client *client)
 {
-  QIndigoClient * _this =
-      reinterpret_cast<QIndigoClient * >(
-          client->client_context);
-
+  QIndigoClient * _this = reinterpret_cast<QIndigoClient*>(client->client_context);
   return _this->onClientAttach();
 }
 
@@ -482,8 +504,7 @@ indigo_result QIndigoClient::onClientDeleteProperty(indigo_device *device,
   return INDIGO_OK;
 }
 
-// callback called when device broadcast a message
-#if INDIGO_VERSION_MAJOR_MINOR >= 0x0300
+// indigo3 callback called when device broadcast a message
 indigo_result QIndigoClient::indigo_client_send_message(indigo_client *client,
    indigo_device *device,
    indigo_property * /*property*/,
@@ -492,7 +513,8 @@ indigo_result QIndigoClient::indigo_client_send_message(indigo_client *client,
   QIndigoClient * _this = reinterpret_cast<QIndigoClient * >(client->client_context);
   return _this->onClientSendMessage(device, message);
 }
-#else
+
+// indigo2 callback called when device broadcast a message
 indigo_result QIndigoClient::indigo_client_send_message(indigo_client *client,
    indigo_device *device,
    const char *message)
@@ -500,9 +522,6 @@ indigo_result QIndigoClient::indigo_client_send_message(indigo_client *client,
   QIndigoClient * _this = reinterpret_cast<QIndigoClient * >(client->client_context);
   return _this->onClientSendMessage(device, message);
 }
-#endif
-
-
 
 // callback called when device broadcast a message
 indigo_result QIndigoClient::onClientSendMessage(indigo_device *device,
@@ -582,18 +601,11 @@ indigo_result QIndigoClient::enumerate_properties(indigo_property * property)
     status = INDIGO_FAILED;
   }
   else {
-
-    status =
-        indigo_enumerate_properties(&_indigo,
-            property ?
-                property :
-                &INDIGO_ALL_PROPERTIES);
-
+    status = indigo_enumerate_properties(&_indigo, property ? property : &INDIGO_ALL_PROPERTIES);
     if ( status != INDIGO_OK ) {
       INDIGO_ERROR("%s(): indigo_enumerate_properties(property=%p) fails: status=%d\n", __func__,
           property, status);
     }
-
   }
 
   return status;

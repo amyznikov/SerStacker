@@ -281,9 +281,12 @@ QIndigoFocuserWidget::QIndigoFocuserWidget(QWidget * parent) :
           deviceSelector_ctl = new QComboBox(this),
           connectDisconnect_ctl = new QToolButton(this)));
 
-  deviceSelector_ctl->setEditable(false);
-  deviceSelector_ctl->addItem("FocusDreamPro");
-  connectDisconnect_ctl->setText("connect");
+  deviceSelector_ctl->setEditable(true);
+  deviceSelector_ctl->setInsertPolicy(QComboBox::NoInsert);
+  connectDisconnect_ctl->setText("Connect...");
+  //  deviceSelector_ctl->setEditable(false);
+  //  deviceSelector_ctl->addItem("FocusDreamPro");
+  //  connectDisconnect_ctl->setText("connect");
 
 
   form->addRow("Focuser limits:",
@@ -536,6 +539,9 @@ void QIndigoFocuserWidget::setIndigoClient(QIndigoClient * client)
     connect(_client, &QIndigoClient::clientDetach,
         this, &ThisClass::onIndigoClientDetach);
 
+    if( _client->started() ) {
+      _client->enumerate_properties(nullptr);
+    }
   }
 
   updateControls();
@@ -589,92 +595,7 @@ void QIndigoFocuserWidget::on_indigo_log_message(indigo_log_levels level, const 
   else {
     fprintf(stderr, "%s\n", message);
   }
-
 }
-
-//
-//void QIndigoFocuserWidget::onupdatecontrols()
-//{
-//  if ( !client_ || currentDeviceName_.isEmpty() ) {
-//    setEnabled(false);
-//  }
-//  else {
-//
-//    if( !isConnected() ) {
-//
-//      enableControl(focuserLimits_ctl, false);
-//      //enableControl(focuserLimitsApply_ctl, false);
-//      enableControl(focuserPosition_ctl, false);
-//      enableControl(focuserPositionMoveToAbsolutePosition_ctl, false);
-//      enableControl(focuserPositionMoveToMinPosition_ctl, false);
-//      enableControl(focuserPositionMoveToMaxPosition_ctl, false);
-//      enableControl(focuserSteps_ctl, false);
-//      enableControl(focuserStepsMoveInward_ctl, false);
-//      enableControl(focuserStepsMoveOutward_ctl, false);
-//      enableControl(focuserStepsMoveInward4x_ctl, false);
-//      enableControl(focuserStepsMoveOutward4x_ctl, false);
-//      enableControl(focuserSpeed_ctl, false);
-//      enableControl(enableMouse_ctl, false);
-//      enableControl(mouseclick_ctl, false);
-//    }
-//    else if ( isMovingFocusNow() ) {
-//
-//      enableControl(focuserLimits_ctl, false);
-//      //enableControl(focuserLimitsApply_ctl, false);
-//      enableControl(focuserPosition_ctl, false);
-//
-//      enableControl(focuserPositionMoveToAbsolutePosition_ctl, true, icon_stop);
-//      enableControl(focuserPositionMoveToMinPosition_ctl, true, icon_stop);
-//      enableControl(focuserPositionMoveToMaxPosition_ctl, true, icon_stop);
-//
-//      enableControl(focuserSteps_ctl, false);
-//      enableControl(focuserStepsMoveInward_ctl, true, icon_stop);
-//      enableControl(focuserStepsMoveOutward_ctl, true, icon_stop);
-//      enableControl(focuserStepsMoveInward4x_ctl, true, icon_stop);
-//      enableControl(focuserStepsMoveOutward4x_ctl, true, icon_stop);
-//      enableControl(focuserSpeed_ctl, true);
-//      enableControl(enableMouse_ctl, false);
-//    }
-//    else {
-//
-//      enableControl(focuserLimits_ctl, true);
-//      //enableControl(focuserLimitsApply_ctl, true);
-//
-//      enableControl(focuserPosition_ctl, true);
-//      enableControl(focuserPositionMoveToAbsolutePosition_ctl, true, icon_goto_position);
-//      enableControl(focuserPositionMoveToMinPosition_ctl, true, icon_down_arrow);
-//      enableControl(focuserPositionMoveToMaxPosition_ctl, true, icon_up_arrow);
-//
-//      enableControl(focuserSteps_ctl, true);
-//      enableControl(focuserStepsMoveInward_ctl, true, icon_left_arrow);
-//      enableControl(focuserStepsMoveOutward_ctl, true, icon_right_arrow);
-//      enableControl(focuserStepsMoveInward4x_ctl, true, icon_double_left_arrow);
-//      enableControl(focuserStepsMoveOutward4x_ctl, true, icon_double_right_arrow);
-//      enableControl(focuserSpeed_ctl, true);
-//      enableControl(enableMouse_ctl, true);
-//      enableControl(mouseclick_ctl, enableMouse_ctl->isChecked());
-//    }
-//
-//
-//    QString statusText;
-//
-//    if ( focuser_position.defined ) {
-//      statusText +=
-//          QString("%1").arg(focuser_position.value);
-//    }
-//
-//    if( focuser_limits.defined ) {
-//      statusText +=
-//          QString(" [%1:%2]")
-//              .arg(focuser_limits.min_value)
-//              .arg(focuser_limits.max_value);
-//    }
-//
-//    status_ctl->setText(statusText);
-//    setEnabled(true);
-//  }
-//}
-//
 
 void QIndigoFocuserWidget::onFocuserConnectionStateChanged()
 {
@@ -720,6 +641,7 @@ void QIndigoFocuserWidget::onFocuserPositionChanged()
 void QIndigoFocuserWidget::onFocuserLimitsChanged()
 {
   if ( focuser_limits.defined ) {
+    // const QSignalBlocker blocker(focuserLimits_ctl);
     focuserLimits_ctl->setText(QString("%1:%2")
         .arg(focuser_limits.min_value)
         .arg(focuser_limits.max_value));
@@ -765,27 +687,20 @@ void QIndigoFocuserWidget::onFocuserTemperatureChanged()
 
 void QIndigoFocuserWidget::enumerateCurrentDeviceProperties()
 {
-  if( _client && !_currentDeviceName.isEmpty() ) {
+  if ( _client && _client->started() && !_currentDeviceName.isEmpty() ) {
 
     indigo_property device_properties = { 0 };
+    strncpy(device_properties.device, _currentDeviceName.toUtf8().constData(), INDIGO_NAME_SIZE);
 
-    strncpy(device_properties.device,
-        _currentDeviceName.toUtf8().constData(),
-        INDIGO_NAME_SIZE);
-
-    indigo_result status =
-        _client->enumerate_properties(
-            &device_properties);
+    const indigo_result status = _client->enumerate_properties( &device_properties);
 
     if( status != INDIGO_OK ) {
-      INDIGO_ERROR("%s(): client_->enumerateProperties('%s') fails: "
-          "status=%d\n",
+      INDIGO_ERROR("%s(): client_->enumerateProperties('%s') fails: status=%d\n",
           __func__,
           device_properties.
           device,
           status);
     }
-
   }
 }
 
@@ -1095,48 +1010,62 @@ void QIndigoFocuserWidget::moveFocusOutward(int steps)
   }
 }
 
+// Query the properties of all devices on the bus to immediately identify any connected focusers
 void QIndigoFocuserWidget::onIndigoClientAttach()
 {
+  if ( _client && _client->started() ) {
+    _client->enumerate_properties(nullptr);
+  }
 }
 
-
-
-void QIndigoFocuserWidget::onIndigoClientDefineProperty(const indigo_device * device, const indigo_property * property, const QString & message)
+void QIndigoFocuserWidget::onIndigoClientDefineProperty(const indigo_device * device,
+    const indigo_property * property, const QString & message)
 {
-  if( property ) {
-    INDIGO_TRACE("\n%s\n",
-        dump_indigo_property(property).c_str());
-  }
-
   if ( !message.isEmpty() ) {
-    INDIGO_TRACE("\nmessage: %s\n",
-        message.toUtf8().constData());
+    INDIGO_TRACE("\nmessage: %s\n", message.toUtf8().constData());
   }
 
-  if( match_device_name(property, _currentDeviceName) ) {
-    updateCurrentDeviceProperties(property, message);
+  if ( property ) {
+    INDIGO_TRACE("\n%s\n", dump_indigo_property(property).c_str());
+    if ( is_focuser_device(property) ) {
+      registerFocuserDevice(QString::fromUtf8(property->device));
+    }
+    if ( match_device_name(property, _currentDeviceName) ) {
+      updateCurrentDeviceProperties(property, message);
+    }
   }
 }
 
-void QIndigoFocuserWidget::onIndigoClientUpdateProperty(const indigo_device * device, const indigo_property * property, const QString & message)
+void QIndigoFocuserWidget::onIndigoClientUpdateProperty(const indigo_device * device,
+    const indigo_property * property, const QString & message)
 {
+  if( !message.isEmpty() ) {
+    INDIGO_TRACE("\nmessage: %s\n", message.toUtf8().constData());
+  }
+
   if( property ) {
-    INDIGO_TRACE("\n%s\n",
-        dump_indigo_property(property).c_str());
-  }
-
-  if ( !message.isEmpty() ) {
-    INDIGO_TRACE("\nmessage: %s\n",
-        message.toUtf8().constData());
-  }
-
-  if( match_device_name(property, _currentDeviceName) ) {
-    updateCurrentDeviceProperties(property, message);
+    INDIGO_TRACE("\n%s\n", dump_indigo_property(property).c_str());
+    if( is_focuser_device(property) ) {
+      registerFocuserDevice(QString::fromUtf8(property->device));
+    }
+    if( match_device_name(property, _currentDeviceName) ) {
+      updateCurrentDeviceProperties(property, message);
+    }
   }
 }
 
-void QIndigoFocuserWidget::onIndigoClientDeleteProperty(const indigo_device * device, const indigo_property * property, const QString & message)
+// In INDIGO the removal of an entire device is indicated by property == nullptr or an empty property->name
+void QIndigoFocuserWidget::onIndigoClientDeleteProperty(const indigo_device * device,
+    const indigo_property * property, const QString & /*message*/)
 {
+  if ( device && (!property || property->name[0] == '\0') ) {
+    const QString devName = QString::fromUtf8(device->name);
+    if ( devName == _currentDeviceName ) {
+      resetFocuserState();
+      updateControls();
+    }
+    unregisterFocuserDevice(devName);
+  }
 }
 
 void QIndigoFocuserWidget::onIndigoClientSendMessage(const indigo_device * device, const char * message)
@@ -1154,12 +1083,12 @@ void QIndigoFocuserWidget::onIndigoClientDetach()
 
 void QIndigoFocuserWidget::onDeviceSelectorCurrentIndexChanged(int cursel)
 {
-  if ( cursel >= 0 ) {
-    _currentDeviceName =
-        deviceSelector_ctl->currentText();
-  }
-  else {
-    _currentDeviceName.clear();
+  const QString newName = (cursel >= 0) ? deviceSelector_ctl->currentText() : QString();
+  if ( newName != _currentDeviceName ) {
+    _currentDeviceName = newName;
+    resetFocuserState();
+    updateControls();
+    enumerateCurrentDeviceProperties();
   }
 }
 
@@ -1167,24 +1096,29 @@ void QIndigoFocuserWidget::onConnectDiconnectButtonClicked()
 {
   if( _client && !_currentDeviceName.isEmpty() ) {
 
+    const QByteArray utf8DeviceName = _currentDeviceName.toUtf8();
+    const char * deviceName = utf8DeviceName.constData();
+
+    if ( focuser_connection.connection_status != INDIGO_CONNECTION_STATUS_CONNECTED ) {
+      indigo_log("Connecting to '%s'", deviceName);
+    }
+
     const char *propertyItemName =
         focuser_connection.connection_status == INDIGO_CONNECTION_STATUS_CONNECTED ?
         CONNECTION_DISCONNECTED_ITEM_NAME :
         CONNECTION_CONNECTED_ITEM_NAME;
 
-    indigo_result status =
-        _client->change_switch_property(
-            _currentDeviceName.toUtf8().constData(),
+    const indigo_result status =
+        _client->change_switch_property(deviceName,
             CONNECTION_PROPERTY_NAME,
             propertyItemName,
             true);
 
     if( status != INDIGO_OK ) {
 
-      INDIGO_ERROR("%s(): client_->change_switch_property('%s', %s:%s) fails: "
-          "status=%d\n",
+      INDIGO_ERROR("%s(): client_->change_switch_property('%s', %s:%s) fails: status=%d\n",
           __func__,
-          _currentDeviceName.toUtf8().constData(),
+          deviceName,
           CONNECTION_PROPERTY_NAME,
           propertyItemName,
           status);
@@ -1414,6 +1348,39 @@ void QIndigoFocuserWidget::wheelEvent(QWheelEvent * event)
   Base::wheelEvent(event);
 }
 #endif
+
+
+void QIndigoFocuserWidget::resetFocuserState()
+{
+  c_guard_lock lock(_lock);
+  focuser_connection = c_focuser_connection();
+  focuser_limits = c_focuser_limits();
+  focuser_position = c_focuser_position();
+  focuser_direction = c_focuser_direction();
+  focuser_steps = c_focuser_steps();
+  focuser_speed = c_focuser_speed();
+  focuser_temperature = c_focuser_temperature();
+}
+
+void QIndigoFocuserWidget::registerFocuserDevice(const QString & deviceName)
+{
+  // If the list was empty or contained the old default name, switch to the discovered focuser
+  if ( !deviceName.isEmpty() && deviceSelector_ctl->findText(deviceName) < 0 ) {
+    const bool wasEmpty = (deviceSelector_ctl->count() == 0);
+    deviceSelector_ctl->addItem(deviceName);
+    if ( wasEmpty || _currentDeviceName.isEmpty() ) {
+      deviceSelector_ctl->setCurrentText(deviceName);
+    }
+  }
+}
+
+void QIndigoFocuserWidget::unregisterFocuserDevice(const QString & deviceName)
+{
+  const int idx = deviceSelector_ctl->findText(deviceName);
+  if ( idx >= 0 ) {
+    deviceSelector_ctl->removeItem(idx);
+  }
+}
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
